@@ -24,6 +24,16 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             profiles.by_fingerprint('some/other:13/build:user/release-keys')
 
+    def test_ubuntu_touch_build_number_may_vary_but_nothing_else(self):
+        newer = UT.fingerprint.replace('/1107:', '/1114:')
+        self.assertIs(profiles.by_fingerprint(newer, 'imei'), UT)
+        for other in (UT.fingerprint.replace('userdebug', 'user'), UT.fingerprint + 'x',
+                      UT.fingerprint.replace('k6835v1_64:13', 'k6835v1_64:14'),
+                      UT.fingerprint.replace('/1107:', '/:'), None):
+            with self.assertRaises(ValueError):
+                profiles.by_fingerprint(other)
+        self.assertFalse(profiles.BASEOS.matches(profiles.BASEOS.fingerprint.replace('/58:', '/59:')))
+
     def test_ubuntu_touch_is_limited_to_imei_records(self):
         self.assertIs(profiles.by_fingerprint(UT.fingerprint, 'imei'), UT)
         for family in ('serial', 'mac'):

@@ -22,7 +22,7 @@ def return_normal(adb, port, serial_number, *, timeout=180, report=None, expecte
     report = report or (lambda event: None)
     with open_serial(port) as stream:
         session = MetaSession(stream)
-        if session.property('ro.vendor.serialno') != serial_number or session.property('ro.build.fingerprint') != profile.fingerprint:
+        if session.property('ro.vendor.serialno') != serial_number or not profile.matches(session.property('ro.build.fingerprint')):
             raise ValueError('META identity/firmware mismatch; reboot not sent')
         packet = encode(Frame(struct.pack('<HHII', session.next_token(), 118, 0, 0)), direction='request')
         if stream.write(packet) != len(packet):
@@ -160,10 +160,11 @@ def _negotiate_meta(serial_number, matching_ports, profile, timeout, report, reb
                     continue
                 if reported != serial_number:
                     raise ValueError("META serial mismatch")
-                if session.property('ro.build.fingerprint') != profile.fingerprint:
+                fingerprint = session.property('ro.build.fingerprint')
+                if not profile.matches(fingerprint):
                     raise ValueError("META firmware mismatch")
             result = {'state': 'meta_verified', 'serial': serial_number, 'port': ap[0].device,
-                      'usb_location': ap[0].location, 'fingerprint': profile.fingerprint}
+                      'usb_location': ap[0].location, 'fingerprint': fingerprint}
             report(result)
             if reboot is not None:
                 reboot.wait(timeout=10)
