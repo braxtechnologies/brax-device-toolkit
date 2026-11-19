@@ -1,4 +1,4 @@
-"""Verified transitions between Android and META service mode."""
+"""Verified transitions between normal mode (Android or Ubuntu Touch) and META service mode."""
 import subprocess
 import time
 import struct
@@ -6,18 +6,23 @@ from .framing import Frame, encode
 from .meta_boot import enter_meta
 from .session import open_serial, MetaSession
 from .serial_record import BASEOS_FINGERPRINT, validate_serial
+from .profiles import BASEOS, UBUNTU_TOUCH
 from .platform_support import NO_WINDOW, usb_device_location, usb_interface
 
 
-def return_normal(adb, port, serial_number, *, timeout=180, report=None, expected_after=None):
-    """Source-defined AP FT_REBOOT_REQ (118); target sends no confirm."""
+def return_normal(adb, port, serial_number, *, timeout=180, report=None, expected_after=None, profile=BASEOS):
+    """Source-defined AP FT_REBOOT_REQ (118); target sends no confirm.
+
+    With a profile that has no ADB (Ubuntu Touch) the normal boot cannot be
+    verified from here: the result only states that the META port went away.
+    """
     validate_serial(serial_number)
     expected_after = expected_after or serial_number
     validate_serial(expected_after)
     report = report or (lambda event: None)
     with open_serial(port) as stream:
         session = MetaSession(stream)
-        if session.property('ro.vendor.serialno') != serial_number or session.property('ro.build.fingerprint') != BASEOS_FINGERPRINT:
+        if session.property('ro.vendor.serialno') != serial_number or session.property('ro.build.fingerprint') != profile.fingerprint:
             raise ValueError('META identity/firmware mismatch; reboot not sent')
         packet = encode(Frame(struct.pack('<HHII', session.next_token(), 118, 0, 0)), direction='request')
         if stream.write(packet) != len(packet):
@@ -26,6 +31,13 @@ def return_normal(adb, port, serial_number, *, timeout=180, report=None, expecte
     report({'state': 'normal_reboot_requested', 'serial': serial_number})
     deadline = time.monotonic() + timeout
     last_report = 0
+    if not profile.adb:
+        from serial.tools import list_ports
+        while time.monotonic() < deadline:
+            if not any(p.device == port and p.vid == 0x0e8d and p.pid == 0x200e for p in list_ports.comports()):
+                return {'state': 'meta_exited', 'serial': expected_after, 'normal_boot_verified': False}
+            time.sleep(0.5)
+        raise TimeoutError('Phone is still in META mode; the reboot request had no effect')
     while time.monotonic() < deadline:
         try:
             def prop(name):
@@ -76,12 +88,43 @@ def boot_meta(adb, serial_number, usb_location, *, timeout=60, report=None):
     reboot = subprocess.Popen([adb, '-s', serial_number, 'reboot'],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
     report({'state': 'reboot_requested', 'serial': serial_number})
+    return _negotiate_meta(serial_number, matching_ports, BASEOS, timeout, report, reboot)
+
+
+def boot_meta_from_preloader(serial_number, usb_location, *, timeout=120, report=None, profile=UBUNTU_TOUCH):
+    """META entry for firmware without ADB: the operator restarts the phone.
+
+    Start this, then restart the phone (or connect it while powered off). The
+    preloader is caught on the given physical USB port. Like boot_meta, this
+    only negotiates the boot mode and reads identity; it writes no record.
+    """
+    from serial.tools import list_ports
+    validate_serial(serial_number)
+    if not usb_location or ':' in usb_location:
+        raise ValueError("supply the physical USB location without an interface suffix")
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    report = report or (lambda event: None)
+
+    def matching_ports():
+        return [p for p in list_ports.comports()
+                if p.vid == 0x0e8d and p.location and usb_device_location(p.location) == usb_location]
+
+    if matching_ports():
+        raise ValueError("selected physical port already has a META/preloader endpoint; inspect first")
+    report({'state': 'waiting_for_restart', 'serial': serial_number})
+    return _negotiate_meta(serial_number, matching_ports, profile, timeout, report, None)
+
+
+def _negotiate_meta(serial_number, matching_ports, profile, timeout, report, reboot):
+    """Catch the preloader, request META, then verify the AP META endpoint."""
     deadline = time.monotonic() + timeout
     negotiated = False
     while time.monotonic() < deadline:
         ports = matching_ports()
         preloader = [p for p in ports if p.pid == 0x2000 and p.device]
-        ap = [p for p in ports if p.pid == 0x200e and p.device and usb_interface(p.location) == 1]
+        ap = [p for p in ports if p.pid == 0x200e and p.device
+              and usb_interface(p.location) == profile.meta_interface]
         if len(preloader) > 1 or len(ap) > 1:
             raise RuntimeError("ambiguous USB endpoints; no selection made")
         if preloader and not negotiated:
@@ -107,21 +150,30 @@ def boot_meta(adb, serial_number, usb_location, *, timeout=60, report=None):
                 continue
             with stream:
                 session = MetaSession(stream, timeout=5)
-                if session.property('ro.vendor.serialno') != serial_number:
+                try:
+                    reported = session.property('ro.vendor.serialno')
+                except TimeoutError:
+                    # The port can exist before the META service listens on it
+                    # (Ubuntu Touch builds the USB gadget first). Only a silent,
+                    # read-only identity query is repeated.
+                    report({'state': 'meta_service_pending', 'port': ap[0].device})
+                    continue
+                if reported != serial_number:
                     raise ValueError("META serial mismatch")
-                if session.property('ro.build.fingerprint') != BASEOS_FINGERPRINT:
+                if session.property('ro.build.fingerprint') != profile.fingerprint:
                     raise ValueError("META firmware mismatch")
             result = {'state': 'meta_verified', 'serial': serial_number, 'port': ap[0].device,
-                      'usb_location': ap[0].location, 'fingerprint': BASEOS_FINGERPRINT}
+                      'usb_location': ap[0].location, 'fingerprint': profile.fingerprint}
             report(result)
-            reboot.wait(timeout=10)
-            if reboot.returncode:
-                raise RuntimeError('ADB reboot command failed despite a META response')
+            if reboot is not None:
+                reboot.wait(timeout=10)
+                if reboot.returncode:
+                    raise RuntimeError('ADB reboot command failed despite a META response')
             return result
-        if reboot.poll() not in (None, 0):
+        if reboot is not None and reboot.poll() not in (None, 0):
             raise RuntimeError('ADB reboot command failed')
         time.sleep(0.02)
-    if reboot.poll() is None:
+    if reboot is not None and reboot.poll() is None:
         reboot.kill()
         reboot.wait(timeout=5)
     raise TimeoutError("selected phone did not expose a verified META endpoint within timeout")

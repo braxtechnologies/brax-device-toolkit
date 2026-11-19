@@ -1,0 +1,52 @@
+"""Firmware profiles the META tools have been validated against.
+
+A profile is one exact ``ro.build.fingerprint`` as reported by the phone's own
+META service. Unknown firmware is refused; there is no operator override.
+
+Under Ubuntu Touch the META service runs in the Halium Android container, so
+the fingerprint is the one of the Halium system image and the META serial port
+is the only USB function (interface 0). ADB is not available there, so entry
+starts from the preloader and a return to normal mode cannot be confirmed
+through ADB.
+"""
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class FirmwareProfile:
+    name: str
+    label: str
+    fingerprint: str
+    meta_interface: int   # USB interface number of the AP META port (pid 0x200e)
+    adb: bool             # normal mode is reachable and verifiable through ADB
+    operations: frozenset # record families validated on this firmware
+
+
+BASEOS = FirmwareProfile(
+    name='baseos', label='BaseOS build 58',
+    fingerprint='BraX/baseos_brax3/brax3:16/BP4A.251205.006/58:user/release-keys',
+    meta_interface=1, adb=True, operations=frozenset({'serial', 'imei', 'mac'}))
+
+UBUNTU_TOUCH = FirmwareProfile(
+    name='ubuntu-touch', label='Ubuntu Touch (Halium 13 container)',
+    fingerprint='alps/vext_k6835v1_64/k6835v1_64:13/TQ3A.230901.001/1107:userdebug/test-keys',
+    meta_interface=0, adb=False, operations=frozenset({'imei'}))
+
+PROFILES = (BASEOS, UBUNTU_TOUCH)
+
+
+def by_name(name):
+    for profile in PROFILES:
+        if profile.name == name:
+            return profile
+    raise ValueError('Unknown firmware profile: ' + str(name))
+
+
+def by_fingerprint(fingerprint, operation=None):
+    """Profile for a fingerprint read from the phone, or ValueError (fail closed)."""
+    for profile in PROFILES:
+        if profile.fingerprint == fingerprint:
+            if operation is not None and operation not in profile.operations:
+                raise ValueError(f'{profile.label} is not validated for {operation} records')
+            return profile
+    raise ValueError('Phone firmware does not match a validated profile')

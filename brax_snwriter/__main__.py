@@ -19,10 +19,16 @@ def main():
     meta.add_argument("--adb", required=True)
     meta.add_argument("--serial", required=True)
     meta.add_argument("--usb-location", required=True)
-    normal = sub.add_parser('normal-boot', help='leave META and verify normal boot')
+    wait = sub.add_parser("wait-meta", help="Ubuntu Touch (no ADB): catch the preloader when you restart "
+                          "the phone, enter META and verify its endpoint")
+    wait.add_argument("--serial", required=True)
+    wait.add_argument("--usb-location", required=True)
+    wait.add_argument("--timeout", type=float, default=120)
+    normal = sub.add_parser('normal-boot', help='leave META; verify normal boot through ADB where the firmware has it')
     normal.add_argument('--port', required=True)
     normal.add_argument('--serial', required=True)
-    normal.add_argument('--adb', required=True)
+    normal.add_argument('--adb', help='required for BaseOS')
+    normal.add_argument('--profile', choices=('baseos', 'ubuntu-touch'), default='baseos')
     for action in ('imei-read', 'imei-rewrite-existing', 'imei-write-assigned', 'imei-restore'):
         item = sub.add_parser(action)
         item.add_argument('--port', required=True)
@@ -62,9 +68,17 @@ def main():
             from .device_connection import boot_meta
             boot_meta(args.adb, args.serial, args.usb_location,
                       report=lambda event: print(json.dumps(event), flush=True))
+        elif args.action == "wait-meta":
+            from .device_connection import boot_meta_from_preloader
+            boot_meta_from_preloader(args.serial, args.usb_location, timeout=args.timeout,
+                                     report=lambda event: print(json.dumps(event), flush=True))
         elif args.action == 'normal-boot':
             from .device_connection import return_normal
-            print(json.dumps(return_normal(args.adb,args.port,args.serial,
+            from .profiles import by_name
+            profile = by_name(args.profile)
+            if profile.adb and not args.adb:
+                parser.error('--adb is required for the ' + profile.name + ' profile')
+            print(json.dumps(return_normal(args.adb,args.port,args.serial,profile=profile,
                 report=lambda event: print(json.dumps(event),flush=True)),indent=2))
         elif args.action.startswith('imei-'):
             from .session import open_serial
@@ -84,7 +98,8 @@ def main():
             print(json.dumps(result,indent=2))
         elif args.action in ("probe", "enter-meta", "serial-change", "serial-restore"):
             from .session import open_serial, MetaSession
-            from .serial_record import change_serial, restore_serial, PRODUCT_LID, BASEOS_FINGERPRINT
+            from .serial_record import change_serial, restore_serial, PRODUCT_LID
+            from .profiles import by_fingerprint
             with open_serial(args.port) as stream:
                 if args.action == "enter-meta":
                     from .meta_boot import enter_meta
@@ -100,13 +115,12 @@ def main():
                     else:
                         import hashlib
                         fingerprint = session.property("ro.build.fingerprint")
-                        if fingerprint != BASEOS_FINGERPRINT:
-                            raise ValueError("NVRAM probe profile does not match target firmware")
+                        profile = by_fingerprint(fingerprint)  # read-only; any validated firmware
                         serial = session.property("ro.vendor.serialno")
                         data = session.read_record(PRODUCT_LID)
                         if len(data) != 1024:
                             raise ValueError("unexpected PRODUCT_INFO size")
-                        result = {"fingerprint": fingerprint, "serial": serial,
+                        result = {"fingerprint": fingerprint, "profile": profile.name, "serial": serial,
                                   "record_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
                                   "serial_field_hex": data[116:136].hex()}
                 print(json.dumps(result, indent=2))

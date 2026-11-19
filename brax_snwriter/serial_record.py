@@ -9,8 +9,9 @@ import os
 from pathlib import Path
 import re
 from .session import IndeterminateWrite
+from .profiles import BASEOS
 
-BASEOS_FINGERPRINT = "BraX/baseos_brax3/brax3:16/BP4A.251205.006/58:user/release-keys"
+BASEOS_FINGERPRINT = BASEOS.fingerprint
 PRODUCT_LID = 61
 RECORD_SIZE = 1024
 SERIAL_OFFSET = 116

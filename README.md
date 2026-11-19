@@ -75,6 +75,8 @@ checks. Run `./linux/setup.sh` and then `./linux/brax-device-toolkit`. Linux use
 [Linux guide](LINUX.md). Connection checks and native storage inspection have
 passed on a BraX3 from Linux; repair and installation flows are not yet verified there.
 
+See [UBUNTU-TOUCH.md](UBUNTU-TOUCH.md) for IMEI service on a BraX3 running Ubuntu Touch (command line only).
+
 ## For contributors
 
 The experimental [native Python flashing engine](NATIVE-FLASH.md) removes the

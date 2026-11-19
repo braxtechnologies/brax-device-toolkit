@@ -9,7 +9,8 @@ import struct
 import time
 from .framing import Frame, ProtocolError
 from .session import MetaSession, IndeterminateWrite
-from .serial_record import BASEOS_FINGERPRINT, validate_serial
+from .serial_record import validate_serial
+from .profiles import by_fingerprint
 
 BASEBAND = 'MOLY.NR17.R1.MP3.RC.MP.V19.10.P18'
 IMEI_LID = 61200
@@ -160,8 +161,12 @@ class ModemSession:
     def connect(self, expected_serial):
         validate_serial(expected_serial)
         ap = MetaSession(self.stream, timeout=self.timeout)
-        if ap.property('ro.vendor.serialno') != expected_serial or ap.property('ro.build.fingerprint') != BASEOS_FINGERPRINT:
+        if ap.property('ro.vendor.serialno') != expected_serial:
             raise ValueError('Selected modem endpoint belongs to a different phone/firmware')
+        try:
+            profile = by_fingerprint(ap.property('ro.build.fingerprint'), 'imei')
+        except ValueError as exc:
+            raise ValueError('Selected modem endpoint belongs to a different phone/firmware') from exc
         token = ap.next_token()
         response = ap.exchange(Frame(struct.pack('<HHIII', token, 147, 1, 0, 0)), 148)
         if len(response.local) != 1036 or response.local[8] != 0 or struct.unpack_from('<II', response.local, 12) != (2, 2):
@@ -181,7 +186,8 @@ class ModemSession:
         strings = version.local[8:].split(b'\0')
         if BASEBAND.encode() not in strings or b'MT6835' not in strings:
             raise ValueError('Modem version does not match the P18 record profile')
-        return {'serial': expected_serial, 'baseband': BASEBAND, 'transport': 'DHL over AP META tunnel'}
+        return {'serial': expected_serial, 'baseband': BASEBAND, 'transport': 'DHL over AP META tunnel',
+                'firmware': profile.name}
 
     def _alive(self):
         original_timeout = self.timeout
