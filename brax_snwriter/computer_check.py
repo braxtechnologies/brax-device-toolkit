@@ -15,7 +15,8 @@ import subprocess
 import urllib.request
 
 from . import firmware_catalog
-from .device_connection import NO_WINDOW
+from . import platform_support
+from .platform_support import ADB_NAME, NO_WINDOW
 
 Check = namedtuple('Check', 'key title state message fix detail', defaults=(None, ''))
 # States. Only MISSING on a required item stops the guided steps.
@@ -27,10 +28,15 @@ PLATFORM_TOOLS_PAGE = 'https://developer.android.com/tools/releases/platform-too
 PHONE_MODES = {'201C': 'Android with USB debugging', '200E': 'META service mode',
                '2000': 'powered-off connection (preloader)', '0003': 'powered-off connection (boot ROM)'}
 LOW_DISK_BYTES = 10 * 1024**3
+UDEV_RULES = Path('/etc/udev/rules.d/70-brax3.rules')
+
+
+def is_windows():
+    return platform_support.IS_WINDOWS
 
 
 def adb_candidates(saved, data):
-    """Places an adb.exe is commonly found, most specific first."""
+    """Places an ADB executable is commonly found, most specific first."""
     seen, found = set(), []
     def add(value):
         if not value:
@@ -42,13 +48,15 @@ def adb_candidates(saved, data):
     add(saved)
     add(shutil.which(saved) if saved else None)
     add(shutil.which('adb'))
-    add(Path(data)/'tools'/'platform-tools'/'adb.exe')
+    add(Path(data)/'tools'/'platform-tools'/ADB_NAME)
     for folder in ('%ProgramFiles%/platform-tools', '%LOCALAPPDATA%/Android/Sdk/platform-tools',
                    '%SystemDrive%/platform-tools', '%USERPROFILE%/Downloads/platform-tools',
                    '%USERPROFILE%/platform-tools', '%SystemDrive%/adb'):
         expanded = os.path.expandvars(folder)
-        if '%' not in expanded:
+        if is_windows() and '%' not in expanded:
             add(Path(expanded)/'adb.exe')
+    for path in platform_support.adb_candidates():
+        add(path)
     return found
 
 
@@ -74,17 +82,19 @@ def check_adb(saved, data, runner=subprocess.run):
             continue
         return Check('adb', 'ADB (Android platform-tools)', OK, f'Version {version} at {path}', detail=str(path))
     if problems:
+        advice = ('Extract the whole platform-tools ZIP and keep adb.exe beside its DLL files.' if is_windows()
+                  else 'Check that the file is executable, or install ADB again.')
         return Check('adb', 'ADB (Android platform-tools)', MISSING,
-                     'An adb.exe was found but does not run. Extract the whole platform-tools ZIP and keep '
-                     'adb.exe beside its DLL files.', 'adb', '\n'.join(problems))
-    return Check('adb', 'ADB (Android platform-tools)', MISSING,
-                 'Not found on this computer. Download Android platform-tools, extract the whole ZIP, '
-                 'then choose the adb.exe inside it.', 'adb')
+                     'An ADB executable was found but does not run. '+advice, 'adb', '\n'.join(problems))
+    advice = ('Download Android platform-tools, extract the whole ZIP, then choose the adb.exe inside it.'
+              if is_windows() else 'Install it with "sudo apt install adb", or download Android platform-tools '
+              'and choose the adb file inside it.')
+    return Check('adb', 'ADB (Android platform-tools)', MISSING, 'Not found on this computer. '+advice, 'adb')
 
 
 def windows_snapshot(runner=subprocess.run):
     """One PowerShell start: MediaTek USB devices present now and running adb.exe paths."""
-    if os.name != 'nt':
+    if not is_windows():
         return None
     script = ("$ErrorActionPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
               "$d=@(Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB\\VID_0E8D*' } | "
@@ -96,6 +106,28 @@ def windows_snapshot(runner=subprocess.run):
                     capture_output=True, timeout=30, creationflags=NO_WINDOW)
     data = json.loads(result.stdout.decode('utf-8-sig'))
     return {'devices': list(data.get('devices') or []), 'adb': [p for p in (data.get('adb') or []) if p]}
+
+
+def linux_snapshot(proc=Path('/proc')):
+    """Running adb programs on Linux; the kernel needs no phone driver."""
+    running = []
+    for entry in Path(proc).glob('[0-9]*/exe'):
+        try:
+            target = os.readlink(entry)
+        except OSError:  # another user's process, or one that just ended
+            continue
+        if os.path.basename(target) == 'adb':
+            running.append(target)
+    return {'devices': [], 'adb': running}
+
+
+def check_usb_access(rules=None):
+    title = 'Phone USB access'
+    if Path(rules or UDEV_RULES).is_file():
+        return Check('driver', title, OK, 'Linux needs no phone driver, and the USB access rules are installed.')
+    return Check('driver', title, WARNING,
+                 'Linux needs no phone driver, but the USB access rules are not installed. '
+                 'Run ./linux/setup.sh, then reconnect the cable.')
 
 
 def check_drivers(snapshot):
@@ -126,8 +158,9 @@ def check_other_adb(snapshot, chosen):
     title = 'Other ADB programs'
     if snapshot is None:
         return Check('other_adb', title, UNKNOWN, 'Could not list running programs.')
-    chosen = str(chosen or '').lower()
-    others = sorted({p for p in snapshot['adb'] if p.lower() != chosen})
+    # The chosen path may be a link (/usr/bin/adb); compare the real files.
+    chosen = os.path.realpath(chosen).lower() if chosen else ''
+    others = sorted({p for p in snapshot['adb'] if os.path.realpath(p).lower() != chosen})
     if others:
         return Check('other_adb', title, WARNING,
                      'Another ADB is running and can take the phone away from this app: '+'; '.join(others)+
@@ -198,10 +231,10 @@ def run_checks(saved_adb, data, agent='', flash_tool='', network=False,
     """All checks in display order. Safe to call from a background thread."""
     adb = check_adb(saved_adb, data, runner)
     try:
-        snapshot = windows_snapshot(runner)
+        snapshot = windows_snapshot(runner) if is_windows() else linux_snapshot()
     except (OSError, ValueError, subprocess.SubprocessError):
         snapshot = None
-    return [adb, check_drivers(snapshot), check_other_adb(snapshot, adb.detail if adb.state == OK else ''),
+    return [adb, check_drivers(snapshot) if is_windows() else check_usb_access(), check_other_adb(snapshot, adb.detail if adb.state == OK else ''),
             check_agent(agent), check_flash_tool(flash_tool), check_disk(data),
             check_server(opener) if network else server_not_checked()]
 
@@ -224,7 +257,7 @@ def summary(checks):
 def report(checks):
     """Plain text for a support request. Holds no phone serial number."""
     marks = {OK: 'OK', MISSING: 'MISSING', WARNING: 'WARNING', OPTIONAL: 'not set up', UNKNOWN: 'not checked'}
-    lines = ['Brax Device Toolkit · computer check', 'Windows: '+platform.platform(), '']
+    lines = ['Brax Device Toolkit · computer check', 'System: '+platform.platform(), '']
     for check in checks:
         lines.append(f'[{marks[check.state]}] {check.title}: {check.message}')
         if check.detail and check.detail not in check.message:

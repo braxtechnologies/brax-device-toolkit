@@ -23,15 +23,16 @@ class ComputerChecks(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.data = Path(self.temp.name)
-        self.adb = self.data/'tools'/'platform-tools'/'adb.exe'
+        self.adb = self.data/'tools'/'platform-tools'/checks.ADB_NAME
         # Keep the search inside the fixture folder, whatever this computer has installed.
         self.env = patch.dict('os.environ', {'ProgramFiles': str(self.data/'pf'), 'LOCALAPPDATA': str(self.data/'la'),
                                              'SystemDrive': str(self.data/'sd'), 'USERPROFILE': str(self.data/'up')})
         self.which = patch('brax_snwriter.computer_check.shutil.which', return_value=None)
-        self.env.start(); self.which.start()
+        self.common = patch('brax_snwriter.computer_check.platform_support.adb_candidates', return_value=[])
+        self.env.start(); self.which.start(); self.common.start()
 
     def tearDown(self):
-        self.which.stop(); self.env.stop(); self.temp.cleanup()
+        self.common.stop(); self.which.stop(); self.env.stop(); self.temp.cleanup()
 
     def test_missing_adb_names_the_fix(self):
         result = checks.check_adb('adb', self.data, runner=lambda *a, **k: self.fail('nothing to run'))
@@ -104,7 +105,7 @@ class ComputerChecks(unittest.TestCase):
                 return Done(0, ADB_TEXT)
             return Done(0, json.dumps(payload).encode())
         self.adb.parent.mkdir(parents=True); self.adb.touch()
-        with patch('brax_snwriter.computer_check.os.name', 'nt'):
+        with patch('brax_snwriter.computer_check.platform_support.IS_WINDOWS', True):
             results = checks.run_checks('adb', self.data, runner=runner,
                                         opener=lambda *a, **k: self.fail('no network at start-up'))
         self.assertEqual([r.key for r in results],
@@ -117,9 +118,23 @@ class ComputerChecks(unittest.TestCase):
     def test_windows_query_failure_is_not_a_missing_driver(self):
         def runner(command, **kwargs):
             raise subprocess.TimeoutExpired(command, 30)
-        with patch('brax_snwriter.computer_check.os.name', 'nt'):
+        with patch('brax_snwriter.computer_check.platform_support.IS_WINDOWS', True):
             results = checks.run_checks('adb', self.data, runner=runner)
         self.assertEqual(results[1].state, checks.UNKNOWN)
+
+    def test_linux_needs_rules_not_a_driver_and_lists_running_adb(self):
+        self.assertEqual(checks.check_usb_access(self.data/'absent.rules').state, checks.WARNING)
+        rules = self.data/'70-brax3.rules'; rules.touch()
+        self.assertEqual(checks.check_usb_access(rules).state, checks.OK)
+        self.assertEqual(checks.linux_snapshot(self.data/'no-proc'), {'devices': [], 'adb': []})
+        with patch('brax_snwriter.computer_check.platform_support.IS_WINDOWS', False), \
+                patch('brax_snwriter.computer_check.linux_snapshot', return_value=snapshot(adb=['/opt/x/adb'])), \
+                patch('brax_snwriter.computer_check.UDEV_RULES', rules):
+            results = checks.run_checks('adb', self.data, runner=lambda *a, **k: self.fail('no program on Linux'))
+        self.assertEqual(results[1].title, 'Phone USB access')
+        self.assertEqual(results[1].state, checks.OK)
+        self.assertEqual(results[2].state, checks.WARNING)
+        self.assertIn('apt install adb', results[0].message)
 
 
 class ComputerCardTests(unittest.TestCase):

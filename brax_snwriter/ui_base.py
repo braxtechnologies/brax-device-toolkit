@@ -1,6 +1,5 @@
 """Repair app window state, background tasks, logs and field controls."""
 import json
-import os
 import subprocess
 from pathlib import Path
 import queue
@@ -10,6 +9,7 @@ from tkinter import ttk, filedialog
 from datetime import datetime, timezone
 import uuid
 from .help_content import FIELD_HELP
+from .platform_support import ADB_NAME, open_folder
 
 
 class ToolTip:
@@ -51,7 +51,7 @@ def describe_error(exc):
         # A program that could not be started has no filename; a missing data file has one.
         if exc.filename is None:
             return ('ADB was not found on this computer. Open Advanced tools, then use Browse… beside '
-                    'ADB executable to select adb.exe in your extracted platform-tools folder.\n'+technical)
+                    'ADB executable to select '+ADB_NAME+' in your extracted platform-tools folder.\n'+technical)
         return f'File not found: {exc.filename}\n'+technical
     # These messages are written for the person using the app.
     if type(exc) in (ValueError,TimeoutError,RuntimeError) and str(exc):
@@ -110,7 +110,7 @@ class AppWindow:
 
     def open_records(self):
         try:
-            os.startfile(str(self.data))
+            open_folder(self.data)
         except OSError as exc:
             self.append(str(exc))
 
@@ -126,7 +126,7 @@ class AppWindow:
                 self.append(str(exc))
 
     def choose_adb(self):
-        path = filedialog.askopenfilename(parent=self.root, title='Choose adb.exe', filetypes=[('ADB executable','adb.exe')])
+        path = filedialog.askopenfilename(parent=self.root, title='Choose '+ADB_NAME, filetypes=[('ADB executable',ADB_NAME)])
         if path:
             self.fields['adb'].set(path)
 
