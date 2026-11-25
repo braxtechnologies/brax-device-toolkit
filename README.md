@@ -67,7 +67,21 @@ Use **Advanced tools → Open records** to find saved backups and
 operation results. Keep backups private and retain them until you
 have checked the result after restarting the phone.
 
+## Linux (Debian, Ubuntu, Mint)
+
+The app also runs from source on Linux, with the same supported phones and safety
+checks. Run `./linux/setup.sh` and then `./linux/brax-device-toolkit`. Linux uses `adb`,
+`/dev/ttyACM*` ports, udev rules and the Linux build of SP Flash Tool. See the
+[Linux guide](LINUX.md). Connection checks and native storage inspection have
+passed on a BraX3 from Linux; repair and installation flows are not yet verified there.
+
 ## For contributors
+
+The experimental [native Python flashing engine](NATIVE-FLASH.md) removes the
+vendor executable from storage inspection and the reviewed BaseOS 1.0 installation
+path. A full 23-image transfer and readback passed on the test BraX3, and the user
+confirmed BaseOS setup after reboot. It still needs the compatible vendor Download Agent and
+USB driver. Other firmware packages and phone models are not validated.
 
 Use Windows and Python 3.13 with Tk support:
 
