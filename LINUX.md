@@ -58,6 +58,7 @@ Replug the phone after installing the rules.
 | Topic | Windows | Linux |
 | --- | --- | --- |
 | ADB executable | `adb.exe` | `adb` (found on `PATH` or in common SDK folders) |
+| This computer card | Checks the phone USB driver | Checks that the udev rules are installed; no driver is needed |
 | META / boot ports | `COM11` | `/dev/ttyACM1` |
 | USB location of the phone | PowerShell PnP location paths | sysfs (`/sys/bus/usb/devices`), e.g. `1-4` or `3-1.2` |
 | SP Flash Tool | `SPFlashToolV6.exe`; `-p` takes a COM port | `SPFlashToolV6` (or `SPFlashToolV6.sh`); `-p` takes the USB location, e.g. `1-4` |
