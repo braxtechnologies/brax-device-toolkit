@@ -34,6 +34,8 @@ class LocationParsing(unittest.TestCase):
 
 
 class LinuxSysfs(unittest.TestCase):
+    # Windows cannot create the sysfs interface name '1-4:1.0'; the Linux run covers this.
+    @unittest.skipIf(os.name == 'nt', 'sysfs names contain a colon')
     def test_selected_phone_location_from_sysfs(self):
         with tempfile.TemporaryDirectory() as root:
             usb_device(root, '1-4')
