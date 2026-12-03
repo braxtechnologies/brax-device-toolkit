@@ -89,22 +89,23 @@ def _read(path):
         return ''
 
 
-def linux_usb_location(serial, vid=0x0e8d, pid=0x201c, root=SYSFS_USB):
+def linux_usb_location(serial, vid=0x0e8d, pids=(0x201c, 0x201d), root=SYSFS_USB):
     """Physical USB location of the Android-mode phone whose USB serial is ``serial``.
 
     Reads sysfs only. The returned value matches pySerial's Linux port locations,
     so later META/preloader ports can be tied to the same physical connection.
+    Normal-mode PID is 0x201c (BaseOS, iodeOS) or 0x201d (Ubuntu Touch).
     """
     found = []
     for device in Path(root).iterdir() if Path(root).is_dir() else []:
         if ':' in device.name or not re.fullmatch(r'\d+-\d+(?:\.\d+)*', device.name):
             continue
-        if (_read(device/'idVendor'), _read(device/'idProduct'), _read(device/'serial')) == \
-                (f'{vid:04x}', f'{pid:04x}', serial):
+        if (_read(device/'idVendor'), _read(device/'idProduct'), _read(device/'serial')) in \
+                {(f'{vid:04x}', f'{pid:04x}', serial) for pid in pids}:
             found.append(device.name)
     if not found:
         raise ValueError('The phone is visible to ADB, but Linux did not report it as a USB device '
-                         '(0e8d:201c). Connect it directly by USB cable and check again.')
+                         '(0e8d:201c/201d). Connect it directly by USB cable and check again.')
     if len(found) > 1:
         raise ValueError('USB location is ambiguous; no phone was rebooted')
     return found[0]

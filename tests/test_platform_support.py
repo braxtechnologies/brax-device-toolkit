@@ -43,6 +43,13 @@ class LinuxSysfs(unittest.TestCase):
             (Path(root)/'usb1').mkdir()
             self.assertEqual(host.linux_usb_location('BRAXUNIT00000001', root=root), '1-4')
 
+    def test_ubuntu_touch_pid_is_found_too(self):
+        with tempfile.TemporaryDirectory() as root:
+            usb_device(root, '1-2', pid='201d')
+            self.assertEqual(host.linux_usb_location('BRAXUNIT00000001', root=root), '1-2')
+            usb_device(root, '1-3', pid='2000')
+            self.assertEqual(host.linux_usb_location('BRAXUNIT00000001', root=root), '1-2')
+
     def test_missing_or_duplicate_phone_is_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaisesRegex(ValueError, 'did not report'):

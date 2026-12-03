@@ -42,6 +42,27 @@ class ProfileTests(unittest.TestCase):
         self.assertIs(profiles.by_fingerprint(profiles.BASEOS.fingerprint, 'serial'), profiles.BASEOS)
 
 
+class IodeosProfileTests(unittest.TestCase):
+    def test_iodeos_fixture_matches_profile(self):
+        import json
+        from pathlib import Path
+        data = json.loads((Path(__file__).parent/'fixtures'/'devices'/'iodeos.json').read_text())
+        iode = profiles.IODEOS
+        self.assertIs(profiles.by_fingerprint(data['props']['ro.build.fingerprint']), iode)
+        self.assertIs(profiles.by_fingerprint(data['meta_fingerprint']), iode)
+        self.assertIs(profiles.by_name('iodeos'), iode)
+        self.assertEqual((iode.meta_interface, iode.adb), (data['meta_interface'], True))
+        self.assertIs(profiles.by_fingerprint(iode.fingerprint.replace('/130:', '/131:')), iode)
+        for other in (iode.fingerprint.replace('user/', 'userdebug/'), iode.fingerprint.replace('BP4A.251205.006', 'BP4A.260101.001')):
+            with self.assertRaises(ValueError):
+                profiles.by_fingerprint(other)
+
+    def test_iodeos_identity_stays_disabled_until_hardware_verified(self):
+        self.assertEqual(profiles.IODEOS.operations, frozenset())
+        with self.assertRaises(ValueError):
+            profiles.by_fingerprint(profiles.IODEOS.fingerprint, 'imei')
+
+
 class UbuntuTouchConnectionTests(unittest.TestCase):
     def enter(self, *, fingerprint=UT.fingerprint, meta_location='3-4:1.0'):
         ports = MagicMock()

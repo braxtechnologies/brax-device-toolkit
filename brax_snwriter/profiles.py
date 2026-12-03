@@ -43,7 +43,18 @@ UBUNTU_TOUCH = FirmwareProfile(
     meta_interface=0, adb=False, operations=frozenset({'imei'}),
     pattern=r'alps/vext_k6835v1_64/k6835v1_64:13/TQ3A\.230901\.001/[0-9]{1,8}:userdebug/test-keys')
 
-PROFILES = (BASEOS, UBUNTU_TOUCH)
+# iodéOS (LineageOS based) on BraX3. Identity (IMEI/MAC/serial) writes are
+# PENDING HARDWARE VERIFICATION: operations stays empty, so the phone is
+# recognised but every record operation is refused until the META IMEI read has
+# been verified on real hardware. meta_interface=1 is assumed from the shared
+# BaseOS vendor base and is likewise unverified. Only the build number varies.
+IODEOS = FirmwareProfile(
+    name='iodeos', label='iodéOS',
+    fingerprint='BraX/lineage_brax3/brax3:16/BP4A.251205.006/130:user/release-keys',
+    meta_interface=1, adb=True, operations=frozenset(),
+    pattern=r'BraX/lineage_brax3/brax3:16/BP4A\.251205\.006/[0-9]{1,8}:user/release-keys')
+
+PROFILES = (BASEOS, IODEOS, UBUNTU_TOUCH)
 
 
 def by_name(name):
