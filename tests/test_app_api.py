@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -7,6 +8,7 @@ from brax_snwriter import platform_support
 from brax_snwriter.app import mock, settings
 from brax_snwriter.app.api import Api, ApiError, Services
 from brax_snwriter.app.bus import EventBus
+from brax_snwriter.app.services import dump as dump_service
 
 
 def setUpModule():
@@ -405,13 +407,44 @@ class AppApiTests(unittest.TestCase):
                                                       'Read partitions', 'Verify & save', 'Back to normal'])
         self.assertIsNone(self.api.get_state()['recovery'])
         self.assertEqual(self.api.records_list()[0]['kind'], 'dump')
+        self.assertEqual((result['identity_check'], job['restart_requested']), ('bt_mac_matched', True))
+        # A phone restarted by hand must be the only phone connected (two are in this scenario).
         self.api.select_device('BX3TEST000000002')
         self.api.start_job('records.dump', {'package': '/p/ubuntu-touch-brax3-spflash.zip'})
         job = self.wait_job()
+        self.assertEqual(job['state'], 'failed')
+        self.assertEqual(job['error'], dump_service.ONLY_THIS_PHONE)
+        self.assertFalse(job['restart_requested'])
+        self.assertIsNone(job['record_dir'])
+
+    def test_mock_dump_job_ubuntu_touch_alone(self):
+        bus = EventBus()
+        api = Api(mock.build_services(bus, self.root, step_seconds=0.01, scenario='ubuntu'), bus, self.root)
+        self.assertEqual([d['profile'] for d in api.get_state()['devices']], ['ubuntu-touch'])
+        api.start_job('records.dump', {'package': '/p/ubuntu-touch-brax3-spflash.zip'})
+        for _ in range(300):
+            job = api.get_state()['job']
+            if job['state'] != 'running':
+                break
+            time.sleep(0.01)
         self.assertEqual(job['state'], 'done', job['error'])
         self.assertIsNone(job['result']['normal_confirmed'])
-        waits = [e['awaiting_restart'] for e in self.bus.history() if e['type'] == 'job']
+        self.assertEqual((job['result']['identity_check'], job['restart_requested']), ('single_phone', True))
+        waits = [e['awaiting_restart'] for e in bus.history() if e['type'] == 'job']
         self.assertIn(True, waits)
+
+    def test_mock_dump_cancel_names_the_folder(self):
+        self.api = Api(mock.build_services(self.bus, self.root, step_seconds=0.2), self.bus, self.root)
+        job_id = self.api.start_job('records.dump', {'package': '/p/iode-7.10-brax3-spflash.zip'})
+        for _ in range(300):
+            if self.api.get_state()['job']['step'] == 'Restart to download mode':
+                break
+            time.sleep(0.01)
+        self.api.cancel_job(job_id)
+        job = self.wait_job()
+        self.assertEqual(job['state'], 'cancelled')
+        self.assertTrue(job['restart_requested'])
+        self.assertEqual(Path(job['record_dir']).parent.name, 'dumps')
 
     def test_latest_identity(self):
         self.assertIsNone(self.api.latest_identity('BX3TEST000000001'))

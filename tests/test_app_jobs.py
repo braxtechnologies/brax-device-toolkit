@@ -70,6 +70,39 @@ class JobRunnerTests(unittest.TestCase):
         self.assertFalse(done['awaiting_restart'])  # a finished job never waits for a restart
         self.assertFalse([e for e in self.bus.history() if e['type'] == 'job'][-1]['awaiting_restart'])
 
+    def test_restart_requested_flag_is_sent_and_kept_after_the_end(self):
+        gate, seen = threading.Event(), threading.Event()
+
+        def fn(ctx):
+            ctx.restart_requested()
+            seen.set()
+            gate.wait(5)
+            raise JobCancelled()
+        self.runner.start('records.dump', fn, mutating=False)
+        self.assertTrue(seen.wait(5))
+        jobs = [e for e in self.bus.history() if e['type'] == 'job']
+        self.assertFalse(jobs[0]['restart_requested'])
+        self.assertTrue(jobs[-1]['restart_requested'])
+        gate.set()
+        job = wait_finished(self.runner)
+        self.assertEqual(job['state'], 'cancelled')
+        # The screens decide on the Power hint from it, so the finished event still carries it.
+        self.assertTrue([e for e in self.bus.history() if e['type'] == 'job'][-1]['restart_requested'])
+
+    def test_failed_job_event_names_its_record_dir(self):
+        folder = self.root / 'dumps' / 'r1'
+
+        def fn(ctx):
+            ctx.record_dir = folder
+            raise ValueError('boom')
+        self.runner.start('records.dump', fn, mutating=False)
+        job = wait_finished(self.runner)
+        self.assertEqual((job['state'], job['record_dir']), ('failed', str(folder)))
+        failed = [e for e in self.bus.history() if e['type'] == 'job'][-1]
+        self.assertEqual(failed['record_dir'], str(folder))
+        self.runner.start('other', lambda ctx: {}, mutating=False)
+        self.assertIsNone(wait_finished(self.runner)['record_dir'])
+
     def test_failure_without_a_message_names_the_exception(self):
         def fn(ctx):
             raise ValueError()

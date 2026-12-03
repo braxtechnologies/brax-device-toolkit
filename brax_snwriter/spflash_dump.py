@@ -421,7 +421,7 @@ def _is_connected(line):
 
 
 def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_partition_done, should_cancel,
-             on_started=None, on_line=None, connect_timeout=180, total_timeout=600,
+             on_started=None, on_connected=None, on_line=None, connect_timeout=180, total_timeout=600,
              popen=subprocess.Popen):
     """Run SP Flash Tool on a read-only config and follow its output.
 
@@ -430,6 +430,8 @@ def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_
 
     ``on_started()`` is called once right after the tool launches: the phone may
     then be restarted (``adb reboot``) so the tool catches it in download mode.
+    ``on_connected()`` is called once, on the calling thread, when the tool reports
+    that it has connected to the phone: from then on the phone must not be restarted.
     ``on_progress(percent)`` follows each readback line, ``on_partition_done(index)``
     each finished partition (0-based), and ``on_line(text)`` every output line.
     """
@@ -476,6 +478,8 @@ def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_
                     on_line(line)
                 if not connected and _is_connected(line):
                     connected = True
+                    if on_connected:
+                        on_connected()
                 match = _PROGRESS.search(line)
                 if match:
                     on_progress(min(int(match.group(1)), 100))

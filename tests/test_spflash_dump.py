@@ -272,6 +272,18 @@ FAKE_TOOL = textwrap.dedent('''\
     ''')
 
 
+class _Recorder(list):
+    """A list whose append also notes the call in a shared event list."""
+
+    def __init__(self, events, name):
+        super().__init__()
+        self._events, self._name = events, name
+
+    def append(self, value):
+        self._events.append((self._name, value))
+        super().append(value)
+
+
 class RunDumpTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -429,6 +441,17 @@ class RunDumpTests(unittest.TestCase):
         self.assertNotIn('shell', kwargs)
         if os.name != 'nt':
             self.assertTrue(kwargs['start_new_session'])
+
+    def test_run_dump_reports_connection_once(self):
+        # on_connected runs once, on the caller's thread, at the first connect line, before any progress.
+        events = []
+        caller = threading.get_ident()
+        self.progress = _Recorder(events, 'progress')
+        self.run_dump('ok', connect_timeout=20, total_timeout=60,
+                      on_connected=lambda: events.append(('connected', threading.get_ident())))
+        connected = [e for e in events if e[0] == 'connected']
+        self.assertEqual(connected, [('connected', caller)])
+        self.assertEqual(events[0][0], 'connected')
 
     def test_run_dump_nonzero_exit(self):
         with self.assertRaisesRegex(DumpError, '3'):

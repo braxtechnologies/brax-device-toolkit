@@ -1,8 +1,9 @@
 """Simulated services for --mock runs and tests. Matches the preview device in web/js/mock.js.
 
 BX_MOCK picks what is connected: unset or 'normal' (iodéOS and Ubuntu Touch phones), 'none',
-'chip' (a powered-off phone seen only by its chip), 'unauthorized', 'baseos' (unsupported OS) or
-'recovery' (normal phones and a simulated recovery lock left by an unfinished identity write).
+'chip' (a powered-off phone seen only by its chip), 'unauthorized', 'baseos' (unsupported OS),
+'recovery' (normal phones and a simulated recovery lock left by an unfinished identity write) or
+'ubuntu' (only the Ubuntu Touch phone, so its factory partitions backup is allowed).
 """
 import hashlib
 import os
@@ -17,7 +18,8 @@ from brax_snwriter.app.devices import DeviceSnapshot
 from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
 from brax_snwriter.app.services import dump as dump_jobs
 from brax_snwriter.app.services import identity as identity_jobs
-from brax_snwriter.app.services.dump import DUMP_STEPS, MANUAL_RESTART, DumpService
+from brax_snwriter.app.services.dump import (CHECK_MATCHED, CHECK_SINGLE, DUMP_STEPS, MANUAL_RESTART,
+                                             ONLY_THIS_PHONE, DumpService)
 from brax_snwriter.app.services.identity import VERIFY_STEPS, WRITE_STEPS, IdentityService, check_write
 from brax_snwriter.app.services.meta import nothing_written
 from brax_snwriter.app.services.records import (ADB_BACKUP_STEPS, BACKUP_STEPS, RESTORE_STEPS, build_plan,
@@ -63,6 +65,7 @@ SCENARIOS = {
     'unauthorized': (MOCK_UNAUTHORIZED_DEVICE,),
     'baseos': (MOCK_BASEOS_DEVICE,),
     'recovery': (MOCK_DEVICE, MOCK_UT_DEVICE),
+    'ubuntu': (MOCK_UT_DEVICE,),
 }
 MOCK_RECOVERY = {'job_id': 'mock00000001', 'kind': 'identity.write', 'started': '2026-12-03T09:41:52+00:00',
                  'record_dir': None}
@@ -295,15 +298,20 @@ class MockDump(DumpService):
         if ctx.cancelled:
             raise JobCancelled()
 
-    def run(self, ctx, device, package_path):
+    def run(self, ctx, device, package_path, connected=None):
         support = self.support(device)
         if not support['supported']:
             raise ValueError(support['reason'])
         ctx.step(DUMP_STEPS[0])
+        if support['restart_needed'] and (connected is None or len(connected) != 1):
+            raise ValueError(ONLY_THIS_PHONE)
         package = self.inspect_package(package_path)
         ctx.log({'msg': package['warning'], 'level': 'warn'})
         self._pause(ctx)
+        # Nothing is written in the simulation; the folder is only named, for the failed/cancelled job event.
+        ctx.record_dir = self._dumps / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-mockdump')
         ctx.step(DUMP_STEPS[1])
+        ctx.restart_requested()
         if support['restart_needed']:
             ctx.log({'msg': MANUAL_RESTART + ' (simulated)', 'level': 'warn'})
             ctx.awaiting_restart(True)
@@ -323,6 +331,9 @@ class MockDump(DumpService):
         ctx.step(DUMP_STEPS[3])
         self._pause(ctx)
         macs = {'wifi_mac': MOCK_WIFI_MAC, 'bt_mac': MOCK_BT_MAC}
+        check = CHECK_SINGLE if support['restart_needed'] else CHECK_MATCHED
+        if check == CHECK_MATCHED:
+            ctx.log({'msg': 'The dump matches the selected phone (Bluetooth MAC …:B3) (simulated)', 'level': 'ok'})
         ctx.log({'msg': 'Factory MACs: Wi-Fi …:23, Bluetooth …:B3 (simulated)'})
         record_id = self._records.add_dump(device['serial'], macs)
         ctx.step(DUMP_STEPS[4])
@@ -331,7 +342,7 @@ class MockDump(DumpService):
         return {'record_id': record_id, 'path': f'~/BraxDeviceToolkit/dumps/{record_id}',
                 'partitions': {n: {'size': s, 'sha256': fake_sha} for n, s in MOCK_PARTITION_SIZES.items()},
                 'macs': macs, 'package_verified': False,
-                'normal_confirmed': None if support['restart_needed'] else True}
+                'normal_confirmed': None if support['restart_needed'] else True, 'identity_check': check}
 
 
 class MockIdentity(IdentityService):

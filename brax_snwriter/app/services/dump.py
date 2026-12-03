@@ -7,7 +7,12 @@ only reads and a final reboot, and the engine refuses anything else, so nothing 
 the phone. The job is registered as read-only, so it leaves no recovery lock.
 
 The record folder holds the partition images, the tool's own output (spflash.log, never the
-activity log), the generated config, manifest.json and manifest.sha256.
+activity log), the generated config, manifest.json and manifest.sha256. A dump that failed or was
+cancelled has no manifest (so it is never listed as a backup) and holds FAILED.txt with the reason.
+
+SP Flash reads whichever MediaTek phone enters download mode first, so the dump must be tied to the
+selected phone: a phone restarted by hand must be the only one connected, and on a phone with ADB
+the Bluetooth MAC read over ADB before the restart must match the one decoded from nvdata.
 """
 import json
 import hashlib
@@ -18,7 +23,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from brax_snwriter import nv_macs, spflash_dump
+from brax_snwriter import adb_identity, nv_macs, spflash_dump
 from brax_snwriter.app.jobs import JobCancelled
 from brax_snwriter.app.paths import new_record_path
 from brax_snwriter.app.services.meta import monitor_paused, profile_for
@@ -30,13 +35,23 @@ from brax_snwriter.serial_record import _save_exclusive
 TITLE = 'Factory partitions backup'
 DUMP_STEPS = ('Prepare SP Flash Tool', 'Restart to download mode', 'Read partitions', 'Verify & save',
               'Back to normal')
-REBOOT_DELAY = 7        # seconds after the tool starts before `adb reboot` (it was ready after ~6 s)
+REBOOT_DELAY = 10       # seconds after the tool starts before `adb reboot` (ready after ~6 s; slower PCs)
 BOOT_TIMEOUT = 180      # seconds to wait for the phone to finish starting again
 BOOT_POLL = 3
 ADB_TIMEOUT = 15
 POWER_HINT = 'If the phone does not restart by itself, hold Power for 10–15 s.'
 MANUAL_RESTART = 'Restart the phone now: hold Power until it turns off, then it starts again.'
 TOOL_MISSING = 'SP Flash Tool not found — set its folder in Settings.'
+ONLY_THIS_PHONE = ('Unplug every other phone before this backup: SP Flash reads the first phone that enters '
+                   'download mode.')
+BT_MISMATCH = ('The dump does not match the selected phone (Bluetooth MAC differs). Nothing was saved as a '
+               'verified backup.')
+FAILED_NAME = 'FAILED.txt'
+# identity_check in the manifest and the result: how the dump was tied to the selected phone.
+#   bt_mac_matched: the Bluetooth MAC read over ADB before the restart matches the one in nvdata.
+#   unavailable: one of the two MACs could not be read (a warning is logged).
+#   single_phone: a phone restarted by hand, which is refused unless it is the only one connected.
+CHECK_MATCHED, CHECK_UNAVAILABLE, CHECK_SINGLE = 'bt_mac_matched', 'unavailable', 'single_phone'
 
 
 def _now():
@@ -54,6 +69,17 @@ def _private(folder):
             os.chmod(path, 0o700 if path.is_dir() else 0o600)
         except OSError:
             pass
+
+
+def _mark_failed(folder, exc):
+    """FAILED.txt (0600) in a record folder that holds no verified backup, with the reason."""
+    reason = 'The backup was cancelled.' if isinstance(exc, JobCancelled) else (str(exc) or type(exc).__name__)
+    try:
+        _save_exclusive(Path(folder) / FAILED_NAME,
+                        f'This folder is not a verified backup.\n{_now()}: {reason}\n'.encode('utf-8'))
+    except OSError:
+        pass
+    _private(folder)
 
 
 def _with_hint(message):
@@ -119,7 +145,8 @@ class DumpService:
 
     # --- job --------------------------------------------------------------------------------
 
-    def run(self, ctx, device, package_path):
+    def run(self, ctx, device, package_path, connected=None):
+        """The backup job. ``connected`` is the list of connected devices (monitor.devices())."""
         support = self.support(device)
         if not support['supported']:
             raise ValueError(support['reason'])
@@ -131,12 +158,16 @@ class DumpService:
 
         # 0: Prepare SP Flash Tool. Every refusal here comes before the phone is restarted.
         ctx.step(DUMP_STEPS[0])
+        if not profile.adb and (connected is None or len(connected) != 1):
+            # A phone restarted by hand can't be told apart from another one entering download mode.
+            raise ValueError(ONLY_THIS_PHONE)
         package = self.inspect_package(package_path)
         if package['os_hint'] and package['os_hint'] != profile.name:
             ctx.log({'msg': f'This package looks like it is for {package["os_hint"]}, but the phone runs '
                             f'{profile.label}. Its partition sizes are used to check the backup.', 'level': 'warn'})
         if not package['package_verified']:
             ctx.log({'msg': package['warning'], 'level': 'warn'})
+        phone_bt = self._phone_bt_mac(ctx, adb, serial) if adb else None
         sizes = package['partitions']
         names = list(sizes)
         if ctx.cancelled:
@@ -146,6 +177,44 @@ class DumpService:
         out_dir.mkdir(mode=0o700)
         os.chmod(out_dir, 0o700)
         ctx.record_dir = out_dir
+        try:
+            outputs, macs, check = self._dump_into(ctx, tool, out_dir, package, profile, adb, serial, names, sizes,
+                                                   phone_bt)
+            manifest = {'serial': serial, 'fingerprint': device.get('fingerprint'), 'profile': profile.name,
+                        'package': {'path': package['path'], 'name': package['package_name'],
+                                    'sha256_verified': package['package_verified']},
+                        'tool': str(tool), 'partitions': outputs, 'macs': macs, 'identity_check': check,
+                        'started': started, 'finished': _now()}
+            payload = json.dumps(manifest, indent=2, sort_keys=True).encode('utf-8')
+            _save_exclusive(out_dir / 'manifest.json', payload)
+            _save_exclusive(out_dir / 'manifest.sha256', hashlib.sha256(payload).hexdigest().encode('ascii'))
+        except BaseException as exc:
+            _mark_failed(out_dir, exc)
+            raise
+        if macs:
+            ctx.log({'msg': f'Factory MACs: Wi-Fi {mask_mac(macs.get("wifi_mac"))}, '
+                            f'Bluetooth {mask_mac(macs.get("bt_mac"))}', 'level': 'info'})
+        ctx.log({'msg': f'{TITLE} saved: {len(outputs)} partitions in {out_dir}', 'level': 'ok'})
+
+        # 4: Back to normal.
+        ctx.step(DUMP_STEPS[4])
+        if adb:
+            normal = self._wait_normal(ctx, adb, serial)
+            if not normal and ctx.cancelled:
+                ctx.log({'msg': 'Stopped waiting for the phone to start. Check its screen.', 'level': 'warn'})
+            elif not normal:
+                ctx.log({'msg': f'The phone did not report a finished start within {self._boot_timeout:g} s. '
+                                f'Check its screen. {POWER_HINT}', 'level': 'warn'})
+        else:
+            normal = None
+            ctx.log({'msg': f'The phone restarts by itself. Normal start-up of {profile.label} cannot be '
+                            f'confirmed from this PC; check the phone screen. {POWER_HINT}', 'level': 'warn'})
+        return {'record_id': out_dir.name, 'path': str(out_dir), 'partitions': outputs, 'macs': macs,
+                'package_verified': package['package_verified'], 'normal_confirmed': normal,
+                'identity_check': check}
+
+    def _dump_into(self, ctx, tool, out_dir, package, profile, adb, serial, names, sizes, phone_bt):
+        """Reads into out_dir and checks the images: (outputs, macs, identity_check). Raises on any mismatch."""
         log_dir = out_dir / 'spflash-logs'
         log_dir.mkdir(mode=0o700)
         os.chmod(log_dir, 0o700)
@@ -167,31 +236,35 @@ class DumpService:
         except Exception as exc:  # noqa: BLE001 - the MACs are a convenience; the images are the backup
             macs = None
             ctx.log({'msg': f'The factory MAC addresses could not be read from nvdata: {exc}', 'level': 'warn'})
-        manifest = {'serial': serial, 'fingerprint': device.get('fingerprint'), 'profile': profile.name,
-                    'package': {'path': package['path'], 'name': package['package_name'],
-                                'sha256_verified': package['package_verified']},
-                    'tool': str(tool), 'partitions': outputs, 'macs': macs, 'started': started, 'finished': _now()}
-        payload = json.dumps(manifest, indent=2, sort_keys=True).encode('utf-8')
-        _save_exclusive(out_dir / 'manifest.json', payload)
-        _save_exclusive(out_dir / 'manifest.sha256', hashlib.sha256(payload).hexdigest().encode('ascii'))
-        if macs:
-            ctx.log({'msg': f'Factory MACs: Wi-Fi {mask_mac(macs.get("wifi_mac"))}, '
-                            f'Bluetooth {mask_mac(macs.get("bt_mac"))}', 'level': 'info'})
-        ctx.log({'msg': f'{TITLE} saved: {len(outputs)} partitions in {out_dir}', 'level': 'ok'})
+        return outputs, macs, self._identity_check(ctx, profile, phone_bt, macs)
 
-        # 4: Back to normal.
-        ctx.step(DUMP_STEPS[4])
-        if adb:
-            normal = self._wait_normal(ctx, adb, serial)
-            if not normal:
-                ctx.log({'msg': f'The phone did not report a finished start within {self._boot_timeout:g} s. '
-                                f'Check its screen. {POWER_HINT}', 'level': 'warn'})
-        else:
-            normal = None
-            ctx.log({'msg': f'The phone restarts by itself. Normal start-up of {profile.label} cannot be '
-                            f'confirmed from this PC; check the phone screen. {POWER_HINT}', 'level': 'warn'})
-        return {'record_id': out_dir.name, 'path': str(out_dir), 'partitions': outputs, 'macs': macs,
-                'package_verified': package['package_verified'], 'normal_confirmed': normal}
+    def _phone_bt_mac(self, ctx, adb, serial):
+        """The selected phone's Bluetooth MAC over ADB, read before the restart; None (with a warning) if unread."""
+        try:
+            mac = adb_identity.read_bt_mac(adb, serial, runner=self._runner)
+        except ValueError as exc:
+            ctx.log({'msg': f'The Bluetooth MAC could not be read from the phone ({exc}), so the dump could not '
+                            'be matched to it.', 'level': 'warn'})
+            return None
+        if not mac:
+            ctx.log({'msg': 'The phone reports no Bluetooth MAC, so the dump could not be matched to it.',
+                     'level': 'warn'})
+        return mac
+
+    @staticmethod
+    def _identity_check(ctx, profile, phone_bt, macs):
+        if not profile.adb:
+            return CHECK_SINGLE  # refused earlier unless it was the only phone connected
+        dumped = (macs or {}).get('bt_mac')
+        if not phone_bt or not dumped:
+            if phone_bt:  # the phone side was read; a missing phone side was already reported
+                ctx.log({'msg': 'The Bluetooth MAC was not found in the dump, so the dump could not be matched '
+                                'to the selected phone.', 'level': 'warn'})
+            return CHECK_UNAVAILABLE
+        if phone_bt.upper() != dumped.upper():
+            raise spflash_dump.DumpError(BT_MISMATCH)
+        ctx.log({'msg': f'The dump matches the selected phone (Bluetooth MAC {mask_mac(dumped)})', 'level': 'ok'})
+        return CHECK_MATCHED
 
     def _read(self, ctx, tool, config_path, out_dir, log_dir, flash_xml, profile, adb, serial, sizes):
         names = list(sizes)
@@ -204,6 +277,7 @@ class DumpService:
         timer = []
 
         def reading():
+            """The tool has the phone (connected or reading): never ask for a restart from here on."""
             with lock:
                 if state['reading']:
                     return
@@ -242,6 +316,7 @@ class DumpService:
                 if ctx.cancelled or stop.is_set() or state['reading']:
                     return
                 state['restart_asked'] = True
+                ctx.restart_requested()
             ctx.log({'msg': 'Restarting the phone into download mode', 'level': 'info'})
             try:
                 done = self._runner([adb, '-s', serial, 'reboot'], capture_output=True, text=True,
@@ -266,6 +341,7 @@ class DumpService:
             else:
                 with lock:
                     state['restart_asked'] = state['waiting'] = True
+                    ctx.restart_requested()
                     ctx.log({'msg': MANUAL_RESTART, 'level': 'warn'})
                     ctx.awaiting_restart(True)
 
@@ -288,7 +364,8 @@ class DumpService:
             try:
                 spflash_dump.run_dump(tool, config_path, out_dir=out_dir, flash_xml=flash_xml, log_dir=log_dir,
                                       on_progress=on_progress, on_partition_done=on_partition_done,
-                                      should_cancel=lambda: ctx.cancelled, on_started=on_started, on_line=on_line)
+                                      should_cancel=lambda: ctx.cancelled, on_started=on_started,
+                                      on_connected=reading, on_line=on_line)
             except spflash_dump.DumpCancelled:
                 finish()
                 if restart_requested():
@@ -334,7 +411,8 @@ def job_kinds(service, monitor):
     """Registry entry for records.dump (read-only, so no recovery lock). Params: {'package': str}."""
     def dump(ctx, params):
         device = selected_device(monitor)
+        connected = monitor.devices() if monitor else None
         with monitor_paused(monitor):
-            return service.run(ctx, device, params.get('package'))
+            return service.run(ctx, device, params.get('package'), connected=connected)
 
     return {'records.dump': (dump, False)}

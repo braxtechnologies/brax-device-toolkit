@@ -57,7 +57,7 @@ def ut_device():
 class FakeCtx:
     def __init__(self):
         self.steps, self.logs, self.progress_calls, self.restart_flags = [], [], [], []
-        self.record_dir, self.cancelled = None, False
+        self.record_dir, self.cancelled, self.requested = None, False, False
 
     def step(self, name):
         self.steps.append(name)
@@ -71,12 +71,17 @@ class FakeCtx:
     def awaiting_restart(self, waiting):
         self.restart_flags.append(waiting)
 
+    def restart_requested(self):
+        self.requested = True
+
 
 class FakeAdb:
     """subprocess.run stand-in for adb: records calls, reports a finished start."""
 
     def __init__(self, boot_completed='1', reboot_code=0):
         self.calls = []
+        self.bt_mac = MACS['bt_mac'].lower()   # what `settings get secure bluetooth_address` prints
+        self.bt_code = 0
         self.boot_completed = boot_completed
         self.reboot_code = reboot_code
         self.rebooted = threading.Event()
@@ -91,23 +96,29 @@ class FakeAdb:
                 self.release.wait(2)
             self.rebooted.set()
             return subprocess.CompletedProcess(args, self.reboot_code, '', '')
+        if args[-1] == 'bluetooth_address':
+            return subprocess.CompletedProcess(args, self.bt_code, self.bt_mac + '\n', '')
         out = {'sys.boot_completed': self.boot_completed, 'ro.serialno': SERIAL}.get(args[-1], '')
         return subprocess.CompletedProcess(args, 0, out + '\n', '')
+
+    def reboots(self):
+        return [c for c in self.calls if c[-1] == 'reboot']
 
 
 class FakeTool:
     """run_dump stand-in: validates the config with the real checker, then acts like the tool."""
 
     def __init__(self, test, adb, sizes=SIZES, wait_reboot=True, cancel_after_start=None, error=None,
-                 after_first_progress=None, start_error=None):
+                 after_first_progress=None, start_error=None, before_connect=None, after_connect=None):
         self.test, self.adb, self.sizes = test, adb, sizes
         self.wait_reboot, self.cancel_after_start, self.error = wait_reboot, cancel_after_start, error
         self.after_first_progress, self.start_error = after_first_progress, start_error
+        self.before_connect, self.after_connect = before_connect, after_connect
         self.events = []
         self.called = False
 
     def __call__(self, tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_partition_done,
-                 should_cancel, on_started=None, on_line=None, **kwargs):
+                 should_cancel, on_started=None, on_connected=None, on_line=None, **kwargs):
         self.called = True
         if self.start_error:
             raise spflash_dump.DumpError(self.start_error)
@@ -124,7 +135,12 @@ class FakeTool:
         if self.wait_reboot:
             self.test.assertTrue(self.adb.rebooted.wait(2), 'adb reboot was not sent')
             self.events.append('rebooted')
+        if self.before_connect:
+            self.before_connect()
         on_line('connect brom successed.')
+        on_connected()
+        if self.after_connect:
+            self.after_connect()
         Path(log_dir, 'SPFlash.log').write_text('tool log\n')  # written by the tool with its own umask
         if self.error:
             raise spflash_dump.DumpError(self.error)
@@ -225,6 +241,7 @@ class DumpJobTests(DumpTestBase):
         monitor = mock.Mock()
         monitor.selected.return_value = DeviceSnapshot(**{k: iode_device().get(k) for k in
                                                           DeviceSnapshot.__dataclass_fields__})
+        monitor.devices.return_value = [iode_device(), ut_device()]  # other phones may stay on iodéOS
         kinds = dump_module.job_kinds(self.service, monitor)
         fn, mutating = kinds['records.dump']
         self.assertFalse(mutating)
@@ -243,7 +260,9 @@ class DumpJobTests(DumpTestBase):
 
         result = job['result']
         self.assertEqual(set(result), {'record_id', 'path', 'partitions', 'macs', 'package_verified',
-                                       'normal_confirmed'})
+                                       'normal_confirmed', 'identity_check'})
+        self.assertEqual(result['identity_check'], 'bt_mac_matched')
+        self.assertTrue(job['restart_requested'])
         self.assertEqual((result['macs'], result['package_verified'], result['normal_confirmed']),
                          (MACS, False, True))
         folder = Path(result['path'])
@@ -253,6 +272,7 @@ class DumpJobTests(DumpTestBase):
         self.assertEqual((folder / 'manifest.sha256').read_text(), hashlib.sha256(payload).hexdigest())
         manifest = json.loads(payload)
         self.assertEqual((manifest['serial'], manifest['profile'], manifest['macs']), (SERIAL, 'iodeos', MACS))
+        self.assertEqual(manifest['identity_check'], 'bt_mac_matched')
         self.assertEqual(manifest['package']['sha256_verified'], False)
         self.assertEqual(manifest['tool'], str(self.tool_path))
         for name, size in SIZES.items():
@@ -294,7 +314,7 @@ class DumpJobTests(DumpTestBase):
         tool = self.fake_tool()
         ctx = FakeCtx()
         with self.assertRaisesRegex(ValueError, 'lacks factory partitions: persist'):
-            self.service.run(ctx, iode_device(), str(package))
+            self.service.run(ctx, iode_device(), str(package), connected=[iode_device()])
         self.assertFalse(tool.called)
         self.assertEqual(self.adb.calls, [])
         self.assertEqual(ctx.steps, [DUMP_STEPS[0]])
@@ -316,8 +336,10 @@ class DumpJobTests(DumpTestBase):
     def test_dump_job_without_adb_sets_awaiting_restart(self):
         tool = self.fake_tool(wait_reboot=False)
         ctx = FakeCtx()
-        result = self.service.run(ctx, ut_device(), str(self.package))
+        result = self.service.run(ctx, ut_device(), str(self.package), connected=[ut_device()])
         self.assertEqual(ctx.restart_flags, [True, False])
+        self.assertTrue(ctx.requested)
+        self.assertEqual(result['identity_check'], 'single_phone')
         self.assertIn('Restart the phone now: hold Power until it turns off, then it starts again.', self.logged(ctx))
         self.assertEqual(self.adb.calls, [])
         self.assertIsNone(result['normal_confirmed'])
@@ -347,7 +369,8 @@ class DumpJobTests(DumpTestBase):
         with self.assertRaises(JobCancelled):
             self.service.run(ctx, iode_device(), str(self.package))
         time.sleep(0.4)
-        self.assertEqual(self.adb.calls, [])
+        self.assertEqual(self.adb.reboots(), [])
+        self.assertFalse(ctx.requested)
 
     def test_late_adb_reboot_failure_during_readback_asks_nothing(self):
         self.adb.reboot_code = 1
@@ -374,6 +397,160 @@ class DumpJobTests(DumpTestBase):
         self.assertNotIn('adb reboot failed', self.logged(ctx))
         self.assertNotIn(POWER_HINT, ' | '.join(e['msg'] for e in ctx.logs if 'did not report' not in e['msg']))
         self.assertTrue(result['normal_confirmed'])
+
+    # --- the Power prompt follows the real restart state ----------------------------------------
+
+    def test_connect_marks_the_read_started_and_clears_awaiting_restart(self):
+        ctx = FakeCtx()
+        seen = {}
+
+        def connected():
+            seen.update(flags=list(ctx.restart_flags), steps=list(ctx.steps))
+        self.fake_tool(wait_reboot=False, after_connect=connected)
+        self.service.run(ctx, ut_device(), str(self.package), connected=[ut_device()])
+        # Cleared at the connect line, before any progress line.
+        self.assertEqual(seen['flags'], [True, False])
+        self.assertEqual(seen['steps'][-1], DUMP_STEPS[2])
+        self.assertEqual(ctx.restart_flags, [True, False])
+
+    def test_late_adb_reboot_failure_after_connect_asks_nothing(self):
+        self.adb.reboot_code = 1
+        self.adb.release = threading.Event()
+        ctx = FakeCtx()
+        # The tool connects while adb reboot is still running; adb fails only after the connect.
+        self.fake_tool(wait_reboot=False, before_connect=lambda: self.assertTrue(self.adb.entered.wait(2)),
+                       after_connect=lambda: (self.adb.release.set(), self.adb.rebooted.wait(2), time.sleep(0.05)))
+        result = self.service.run(ctx, iode_device(), str(self.package))
+        self.assertTrue(self.adb.rebooted.is_set())
+        self.assertNotIn(True, ctx.restart_flags)
+        self.assertNotIn('adb reboot failed', self.logged(ctx))
+        self.assertTrue(ctx.requested)  # adb reboot was sent
+        self.assertTrue(result['normal_confirmed'])
+
+    def test_restart_requested_is_set_when_adb_reboot_is_sent(self):
+        self.fake_tool()
+        ctx = FakeCtx()
+        self.service.run(ctx, iode_device(), str(self.package))
+        self.assertTrue(ctx.requested)
+
+    def test_reboot_delay_leaves_room_for_slow_pcs(self):
+        self.assertEqual(dump_module.REBOOT_DELAY, 10)
+
+    def test_cancel_while_waiting_for_normal_start_says_it_stopped_waiting(self):
+        self.adb.boot_completed = ''
+        self.fake_tool()
+        ctx = FakeCtx()
+        original = self.service._wait_normal
+
+        def cancelled_wait(*args):
+            ctx.cancelled = True
+            return original(*args)
+        self.service._wait_normal = cancelled_wait
+        result = self.service.run(ctx, iode_device(), str(self.package))
+        self.assertFalse(result['normal_confirmed'])
+        self.assertIn('Stopped waiting for the phone to start', self.logged(ctx))
+        self.assertNotIn('did not report a finished start', self.logged(ctx))
+
+    # --- the dump belongs to the selected phone ------------------------------------------------
+
+    def test_manual_restart_phone_refuses_with_other_phones_connected(self):
+        tool = self.fake_tool(wait_reboot=False)
+        ctx = FakeCtx()
+        other = iode_device(serial='BX3OTHERPHONE002')
+        with self.assertRaises(ValueError) as caught:
+            self.service.run(ctx, ut_device(), str(self.package), connected=[ut_device(), other])
+        self.assertEqual(str(caught.exception), dump_module.ONLY_THIS_PHONE)
+        self.assertEqual(str(caught.exception), 'Unplug every other phone before this backup: SP Flash reads '
+                                                'the first phone that enters download mode.')
+        self.assertFalse(tool.called)
+        self.assertEqual(ctx.restart_flags, [])
+        self.assertFalse(ctx.requested)
+        self.assertFalse((self.root / 'dumps').exists())
+        with self.assertRaises(ValueError):  # an unknown phone list is refused as well
+            self.service.run(FakeCtx(), ut_device(), str(self.package))
+
+    def test_adb_phone_may_share_the_pc_with_other_phones(self):
+        self.fake_tool()
+        other = iode_device(serial='BX3OTHERPHONE002')
+        result = self.service.run(FakeCtx(), iode_device(), str(self.package), connected=[iode_device(), other])
+        self.assertEqual(result['identity_check'], 'bt_mac_matched')
+
+    def test_bt_mac_is_read_before_the_reboot(self):
+        self.fake_tool()
+        self.service.run(FakeCtx(), iode_device(), str(self.package))
+        bt = ['/opt/adb', '-s', SERIAL, 'shell', 'settings', 'get', 'secure', 'bluetooth_address']
+        self.assertLess(self.adb.calls.index(bt), self.adb.calls.index(['/opt/adb', '-s', SERIAL, 'reboot']))
+
+    def test_bt_mac_mismatch_fails_before_the_manifest(self):
+        self.adb.bt_mac = 'D8:3E:EF:00:00:99'
+        self.fake_tool()
+        bus = EventBus()
+        runner = JobRunner(bus, self.root)
+        runner.start('records.dump', lambda ctx: self.service.run(ctx, iode_device(), str(self.package)),
+                     mutating=False)
+        for _ in range(300):
+            if runner.current()['state'] != 'running':
+                break
+            time.sleep(0.01)
+        job = runner.current()
+        self.assertEqual(job['state'], 'failed')
+        self.assertEqual(job['error'], 'The dump does not match the selected phone (Bluetooth MAC differs). '
+                                       'Nothing was saved as a verified backup.')
+        folder = Path(job['record_dir'])
+        self.assertEqual(folder.parent, self.root / 'dumps')
+        self.assertFalse((folder / 'manifest.json').exists())
+        self.assertFalse((folder / 'manifest.sha256').exists())
+        self.assertIn('Bluetooth MAC differs', (folder / 'FAILED.txt').read_text())
+        self.assertEqual(RecordsService(self.root).list(), [])
+        activity = ' | '.join(e['msg'] for e in bus.history() if e['type'] == 'activity')
+        self.assertNotIn('D8:3E:EF:00:00:99', activity)
+        self.assertNotIn('D8:3E:EF:00:00:B3', activity)
+
+    def test_bt_mac_unavailable_on_the_phone_warns_and_records_it(self):
+        for code, value in ((1, ''), (0, 'null')):
+            with self.subTest(code=code, value=value):
+                self.adb.bt_code, self.adb.bt_mac = code, value
+                self.fake_tool()
+                ctx = FakeCtx()
+                result = self.service.run(ctx, iode_device(), str(self.package))
+                self.assertEqual(result['identity_check'], 'unavailable')
+                manifest = json.loads((Path(result['path']) / 'manifest.json').read_text())
+                self.assertEqual(manifest['identity_check'], 'unavailable')
+                self.assertTrue(any(e['level'] == 'warn' and 'could not be matched' in e['msg'] for e in ctx.logs))
+
+    def test_bt_mac_unavailable_in_the_dump_warns_and_records_it(self):
+        self.fake_tool()
+        self.decode.side_effect = ValueError('not an ext4 image')
+        ctx = FakeCtx()
+        result = self.service.run(ctx, iode_device(), str(self.package))
+        self.assertEqual(result['identity_check'], 'unavailable')
+        self.assertTrue(any(e['level'] == 'warn' and 'could not be matched' in e['msg'] for e in ctx.logs))
+
+    # --- failed dumps --------------------------------------------------------------------------
+
+    def test_failed_dump_leaves_a_failed_marker_and_names_its_folder(self):
+        self.fake_tool(error='SP Flash Tool stopped with exit code 3.')
+        ctx = FakeCtx()
+        with self.assertRaises(spflash_dump.DumpError) as caught:
+            self.service.run(ctx, iode_device(), str(self.package))
+        folder = ctx.record_dir
+        self.assertEqual(folder.parent, self.root / 'dumps')
+        marker = folder / 'FAILED.txt'
+        self.assertIn(str(caught.exception), marker.read_text())
+        if os.name != 'nt':
+            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+        self.assertFalse((folder / 'manifest.json').exists())
+        self.assertEqual(RecordsService(self.root).list(), [])
+
+    def test_cancelled_dump_leaves_a_failed_marker(self):
+        ctx = FakeCtx()
+
+        def cancel():
+            ctx.cancelled = True
+        self.fake_tool(cancel_after_start=cancel)
+        with self.assertRaises(JobCancelled):
+            self.service.run(ctx, iode_device(), str(self.package))
+        self.assertIn('cancelled', (ctx.record_dir / 'FAILED.txt').read_text())
 
     def test_progress_writes_no_activity_lines(self):
         self.fake_tool()
@@ -410,7 +587,7 @@ class DumpJobTests(DumpTestBase):
         with self.assertRaises(spflash_dump.DumpError) as caught:
             self.service.run(FakeCtx(), iode_device(), str(self.package))
         self.assertNotIn(POWER_HINT, str(caught.exception))
-        self.assertEqual(self.adb.calls, [])
+        self.assertEqual(self.adb.reboots(), [])
 
     def test_tool_error_gets_power_hint(self):
         self.fake_tool(error='SP Flash Tool stopped with exit code 3.')

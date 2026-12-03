@@ -76,6 +76,16 @@ def _read_imei(runner, adb, serial, slot):
     return imei_mod.validate_imei(value.strip())
 
 
+def read_bt_mac(adb, serial, *, runner=subprocess.run):
+    """The phone's Bluetooth MAC (upper case), or None when it reports none. Read-only."""
+    bt = _run(runner, adb, serial, 'settings', 'get', 'secure', 'bluetooth_address').strip()
+    if not bt or bt.lower() == 'null':
+        return None
+    if _BT_MAC.fullmatch(bt):
+        return bt.upper()
+    raise ValueError('The phone returned an unreadable Bluetooth address')
+
+
 def read_identity(adb, serial, *, runner=subprocess.run):
     serial = discovery.validate_device_serial(serial)
     reported = _run(runner, adb, serial, 'getprop', 'ro.serialno').strip()
@@ -88,12 +98,6 @@ def read_identity(adb, serial, *, runner=subprocess.run):
     if imei1 is None:
         raise ValueError('The phone did not report an IMEI for slot 1')
     imei2 = _read_imei(runner, adb, serial, 1)
-    bt = _run(runner, adb, serial, 'settings', 'get', 'secure', 'bluetooth_address').strip()
-    if not bt or bt.lower() == 'null':
-        bt_mac = None
-    elif _BT_MAC.fullmatch(bt):
-        bt_mac = bt.upper()
-    else:
-        raise ValueError('The phone returned an unreadable Bluetooth address')
+    bt_mac = read_bt_mac(adb, serial, runner=runner)
     return {'serial': serial, 'fingerprint': fingerprint, 'imei1': imei1, 'imei2': imei2,
             'bt_mac': bt_mac}

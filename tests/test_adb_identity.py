@@ -139,5 +139,22 @@ class ReadIdentityTests(unittest.TestCase):
             adb_identity.read_identity('adb', SERIAL, runner=runner)
 
 
+class ReadBtMacTests(unittest.TestCase):
+    def test_read_bt_mac(self):
+        runner = fake_runner()
+        self.assertEqual(adb_identity.read_bt_mac('adb', SERIAL, runner=runner), 'D8:3E:EF:01:02:B3')
+        # Only the one read-only settings query is sent.
+        self.assertEqual([call[0][4:] for call in runner.calls],
+                         [['settings', 'get', 'secure', 'bluetooth_address']])
+
+    def test_read_bt_mac_null_and_bad(self):
+        for value in ('null\n', '\n'):
+            runner = fake_runner({'settings get secure bluetooth_address': value})
+            self.assertIsNone(adb_identity.read_bt_mac('adb', SERIAL, runner=runner))
+        runner = fake_runner({'settings get secure bluetooth_address': 'garbage\n'})
+        with self.assertRaises(ValueError):
+            adb_identity.read_bt_mac('adb', SERIAL, runner=runner)
+
+
 if __name__ == '__main__':
     unittest.main()
