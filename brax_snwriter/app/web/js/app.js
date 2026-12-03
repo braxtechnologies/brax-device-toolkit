@@ -1,40 +1,79 @@
-// Entry point: renders the app chrome and the screen for the current route.
+// Entry point: renders the app chrome and the screen for the current route. A device task is
+// replaced by a device state screen while the phone can't run it or a recovery is pending.
 import { render } from '../vendor/preact.mjs';
-import { useEffect } from '../vendor/hooks.mjs';
+import { useEffect, useState } from '../vendor/hooks.mjs';
 import { html } from './html.js';
 import { findRoute, DEFAULT_ROUTE } from './routes.js';
-import { loadState, selectDevice, setRoute, setTheme, useStore } from './store.js';
+import { finishFirstRun, loadState, selectDevice, setRoute, setTheme, useStore } from './store.js';
+import { taskState } from './deviceState.js';
 import { TopBar } from './components/TopBar.js';
 import { SideNav } from './components/SideNav.js';
 import { ActivityDrawer } from './components/ActivityDrawer.js';
-import { Placeholder } from './screens/Placeholder.js';
+import { Welcome, FirstRun } from './screens/FirstRun.js';
+import { Home } from './screens/Home.js';
+import { Logs } from './screens/Logs.js';
+import { Settings } from './screens/Settings.js';
 import { Unavailable } from './screens/Unavailable.js';
 import { Backup } from './screens/Backup.js';
 import { Identity } from './screens/Identity.js';
+import { NoDevice } from './screens/states/NoDevice.js';
+import { ChipOnly } from './screens/states/ChipOnly.js';
+import { WrongMode } from './screens/states/WrongMode.js';
+import { Unsupported } from './screens/states/Unsupported.js';
+import { Recovery } from './screens/states/Recovery.js';
 
 // Keyed by the `module` field of each route.
 const SCREENS = {
-  'Placeholder.js': Placeholder,
+  'Home.js': Home,
+  'Logs.js': Logs,
+  'Settings.js': Settings,
   'Unavailable.js': Unavailable,
   'Backup.js': Backup,
   'Identity.js': Identity,
+  'states/Recovery.js': Recovery,
+};
+// Keyed by taskState().
+const STATE_SCREENS = {
+  none: NoDevice,
+  chip: ChipOnly,
+  wrongmode: WrongMode,
+  unsupported: Unsupported,
+  recovery: Recovery,
 };
 
 function App() {
   const s = useStore();
+  const [firstRunStep, setFirstRunStep] = useState('welcome');
   const route = findRoute(s.route) || findRoute(DEFAULT_ROUTE);
-  const Screen = SCREENS[route.module];
+  const state = route.device ? taskState(s) : null;
+  const Screen = state ? STATE_SCREENS[state] : SCREENS[route.module];
   const dark = s.app.theme === 'dark';
+  const firstRun = s.loaded && !s.app.first_run_done;
+  const leaveFirstRun = (id) => {
+    finishFirstRun();
+    setRoute(id);
+  };
 
   useEffect(() => { loadState(); }, []);
 
+  if (firstRun && firstRunStep === 'welcome') {
+    return html`
+      <div class=${`bx app ${dark ? 'dark' : ''}`}>
+        <${Welcome} onNext=${() => setFirstRunStep('connect')} onSkip=${() => leaveFirstRun(DEFAULT_ROUTE)} />
+      </div>`;
+  }
   return html`
     <div class=${`bx app ${dark ? 'dark' : ''}`}>
       <${TopBar} app=${s.app} device=${s.device} devices=${s.devices}
         onToggleTheme=${() => setTheme(dark ? 'light' : 'dark')} onSelectDevice=${selectDevice} />
       <div class="body">
-        <div class="side-slot"><${SideNav} route=${route.id} locked=${!!s.recovery} onNavigate=${setRoute} /></div>
-        <main class="main narrow"><${Screen} route=${route} /></main>
+        <div class="side-slot"><${SideNav} route=${route.id} locked=${!!s.recovery}
+          onNavigate=${firstRun ? leaveFirstRun : setRoute} /></div>
+        <main class="main narrow">
+          ${firstRun
+            ? html`<${FirstRun} device=${s.device} onBack=${() => setFirstRunStep('welcome')} onFinish=${leaveFirstRun} />`
+            : html`<${Screen} route=${route} device=${s.device} />`}
+        </main>
       </div>
       <${ActivityDrawer} activity=${s.activity} job=${s.job} />
     </div>`;

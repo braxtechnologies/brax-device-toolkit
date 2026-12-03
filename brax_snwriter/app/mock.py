@@ -1,4 +1,10 @@
-"""Simulated services for --mock runs and tests. Matches the preview device in web/js/mock.js."""
+"""Simulated services for --mock runs and tests. Matches the preview device in web/js/mock.js.
+
+BX_MOCK picks what is connected: unset or 'normal' (iodéOS and Ubuntu Touch phones), 'none',
+'chip' (a powered-off phone seen only by its chip), 'unauthorized', 'baseos' (unsupported OS) or
+'recovery' (normal phones and a simulated recovery lock left by an unfinished identity write).
+"""
+import os
 import time
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -7,7 +13,7 @@ from brax_snwriter import profiles
 from brax_snwriter.app.api import ApiError, Services
 from brax_snwriter.app.bus import activity_event
 from brax_snwriter.app.devices import DeviceSnapshot
-from brax_snwriter.app.jobs import JobCancelled, JobRunner
+from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
 from brax_snwriter.app.services import identity as identity_jobs
 from brax_snwriter.app.services.identity import VERIFY_STEPS, WRITE_STEPS, IdentityService, check_write
 from brax_snwriter.app.services.meta import nothing_written
@@ -35,17 +41,39 @@ MOCK_DEVICE = {
 MOCK_UT_DEVICE = dict(MOCK_DEVICE, serial='BX3TEST000000002', os_family='ubuntu-touch', os_label='Ubuntu Touch',
                       fingerprint=profiles.UBUNTU_TOUCH.fingerprint, profile='ubuntu-touch', battery=64,
                       usb_location='1-2')
+MOCK_CHIP_DEVICE = dict(MOCK_DEVICE, serial=None, mode='flash', mode_detail='BROM', model=None, os_family='unknown',
+                        os_label='', fingerprint=None, profile=None, supported=False,
+                        unsupported_reason='The OS is identified when an operation connects to the phone.',
+                        bootloader='unknown', battery=None, usb_location='1-2', port='/dev/ttyACM0', chip='MT6835')
+MOCK_UNAUTHORIZED_DEVICE = dict(MOCK_DEVICE, mode='unauthorized', model=None, os_family='unknown', os_label='',
+                                fingerprint=None, profile=None, supported=False,
+                                unsupported_reason='The phone has not allowed USB debugging for this PC yet.',
+                                bootloader='unknown', battery=None)
+MOCK_BASEOS_DEVICE = dict(MOCK_DEVICE, os_family='baseos', os_label=profiles.BASEOS.label,
+                          fingerprint=profiles.BASEOS.fingerprint, profile=None, supported=False,
+                          unsupported_reason='BaseOS is not supported in this beta')
+SCENARIOS = {
+    'normal': (MOCK_DEVICE, MOCK_UT_DEVICE),
+    'none': (),
+    'chip': (MOCK_CHIP_DEVICE,),
+    'unauthorized': (MOCK_UNAUTHORIZED_DEVICE,),
+    'baseos': (MOCK_BASEOS_DEVICE,),
+    'recovery': (MOCK_DEVICE, MOCK_UT_DEVICE),
+}
+MOCK_RECOVERY = {'job_id': 'mock00000001', 'kind': 'identity.write', 'started': '2026-12-03T09:41:52+00:00',
+                 'record_dir': None}
 JOB_KINDS = ('read_info', 'write_identity', 'restore', 'flash')
 STEP_SECONDS = 0.3
 
 
 class MockMonitor:
-    def __init__(self, bus):
+    def __init__(self, bus, devices=(MOCK_DEVICE, MOCK_UT_DEVICE)):
         self._bus = bus
-        self._devices = [dict(MOCK_DEVICE), dict(MOCK_UT_DEVICE)]
-        self._selected = MOCK_DEVICE['serial']
+        self._devices = [dict(d) for d in devices]
+        self._selected = self._devices[0]['serial'] if self._devices else None
         bus.emit(activity_event('Running with simulated devices - no phone is connected'))
-        bus.emit(activity_event('Read device info: BraX3 - iodéOS 7.10 - bootloader locked - battery 82%'))
+        if self._devices and self._devices[0]['supported']:
+            bus.emit(activity_event('Read device info: BraX3 - iodéOS 7.10 - bootloader locked - battery 82%'))
 
     def devices(self):
         return [dict(d) for d in self._devices]
@@ -65,6 +93,32 @@ class MockMonitor:
             raise ApiError('unknown_device', f'No device {serial}')
         self._selected = serial
         self._bus.emit({'type': 'devices', 'devices': self.devices(), 'selected': serial})
+
+
+class MockJobRunner(JobRunner):
+    """A JobRunner with a simulated recovery lock that lives in memory, never in the data root."""
+
+    def __init__(self, bus, data_root, marker):
+        super().__init__(bus, data_root)
+        self._simulated = dict(marker)
+
+    def start(self, kind, fn, *, mutating, record_dir=None):
+        if mutating and self._simulated:
+            raise ApiError('recovery_required',
+                           'A previous write did not finish; resolve it on the Recovery screen first')
+        return super().start(kind, fn, mutating=mutating, record_dir=record_dir)
+
+    def recovery(self):
+        return dict(self._simulated) if self._simulated else super().recovery()
+
+    def clear_recovery(self, note):
+        if not self._simulated:
+            return super().clear_recovery(note)
+        with self._lock:
+            if self._job and self._job['state'] == 'running':
+                raise JobBusy('Cannot clear recovery while a job is running')
+            self._simulated = None
+            self._activity(None, f'Recovery cleared: {note}' if note else 'Recovery cleared', 'warn')
 
 
 def _fake_job(step_seconds):
@@ -253,11 +307,14 @@ class MockIdentity(IdentityService):
                 'mac_records_verified': False, 'normal_confirmed': normal['normal_confirmed']}
 
 
-def build_services(bus, data_root, step_seconds=STEP_SECONDS):
+def build_services(bus, data_root, step_seconds=STEP_SECONDS, scenario=None):
+    scenario = scenario or os.environ.get('BX_MOCK') or 'normal'
+    if scenario not in SCENARIOS:
+        raise ValueError(f'Unknown BX_MOCK scenario "{scenario}"; use one of {", ".join(SCENARIOS)}')
     registry = {kind: (_fake_job(step_seconds), kind != 'read_info') for kind in JOB_KINDS}
-    monitor, records = MockMonitor(bus), MockRecords()
+    monitor, records = MockMonitor(bus, SCENARIOS[scenario]), MockRecords()
     identity = MockIdentity(data_root, records, step_seconds)
     registry.update(_records_jobs(records, monitor, step_seconds))
     registry.update(identity_jobs.job_kinds(identity, monitor))
-    return Services(monitor=monitor, jobs=JobRunner(bus, data_root), identity=identity, records=records,
-                    registry=registry)
+    jobs = MockJobRunner(bus, data_root, MOCK_RECOVERY) if scenario == 'recovery' else JobRunner(bus, data_root)
+    return Services(monitor=monitor, jobs=jobs, identity=identity, records=records, registry=registry)

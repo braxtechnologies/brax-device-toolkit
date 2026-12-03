@@ -1,5 +1,6 @@
 // Built-in stand-in for the Python Api, used when the page runs without pywebview.
-// It mirrors the Api method names and the DeviceSnapshot field names.
+// It mirrors the Api method names and the DeviceSnapshot field names. Like BX_MOCK in
+// app/mock.py, ?mock=none|chip|unauthorized|baseos|recovery in the page URL picks the state.
 
 const MOCK_DEVICE = {
   serial: 'BX3TEST000000001',
@@ -19,22 +20,47 @@ const MOCK_DEVICE = {
   chip: null,
 };
 
+const NO_OS = { model: null, os_family: 'unknown', os_label: '', fingerprint: null, profile: null, supported: false,
+  bootloader: 'unknown', battery: null };
+const SCENARIOS = {
+  normal: [MOCK_DEVICE],
+  none: [],
+  chip: [{ ...MOCK_DEVICE, ...NO_OS, serial: null, mode: 'flash', mode_detail: 'BROM', port: '/dev/ttyACM0', chip: 'MT6835',
+    unsupported_reason: 'The OS is identified when an operation connects to the phone.' }],
+  unauthorized: [{ ...MOCK_DEVICE, ...NO_OS, mode: 'unauthorized',
+    unsupported_reason: 'The phone has not allowed USB debugging for this PC yet.' }],
+  baseos: [{ ...MOCK_DEVICE, os_family: 'baseos', os_label: 'BaseOS build 58', profile: null, supported: false,
+    unsupported_reason: 'BaseOS is not supported in this beta' }],
+  recovery: [MOCK_DEVICE],
+};
+const MOCK_RECOVERY = { job_id: 'mock00000001', kind: 'identity.write', started: '2026-12-03T09:41:52+00:00', record_dir: null };
+
+function scenario() {
+  const name = new URLSearchParams(window.location.search).get('mock') || 'normal';
+  return SCENARIOS[name] ? name : 'normal';
+}
+
 function clock() {
   return new Date().toTimeString().slice(0, 8);
 }
 
 export function createMockApi(emit) {
+  const name = scenario();
+  const devices = SCENARIOS[name];
   const state = {
-    app: { version: '0.1.0-beta', platform: 'Preview without Python', theme: 'light' },
-    device: MOCK_DEVICE,
-    devices: [MOCK_DEVICE],
+    app: { version: '0.1.0', platform: 'Preview without Python', theme: 'light', first_run_done: true, adb: '',
+      data_dir: '~/BraxDeviceToolkit' },
+    device: devices[0] || null,
+    devices,
     job: null,
-    recovery: null,
+    recovery: name === 'recovery' ? MOCK_RECOVERY : null,
   };
   const activity = [
     { ts: clock(), msg: 'Running with the built-in preview device — no phone is connected', level: 'info' },
-    { ts: clock(), msg: `Read device info: BraX3 · ${MOCK_DEVICE.os_label} · bootloader locked · battery ${MOCK_DEVICE.battery}%`, level: 'ok' },
   ];
+  if (devices[0] && devices[0].supported) {
+    activity.push({ ts: clock(), msg: `Read device info: BraX3 · ${MOCK_DEVICE.os_label} · bootloader locked · battery ${MOCK_DEVICE.battery}%`, level: 'ok' });
+  }
 
   return {
     get_state: async () => structuredClone(state),
@@ -50,6 +76,22 @@ export function createMockApi(emit) {
       state.device = found;
       emit({ type: 'devices', devices: state.devices, selected: serial });
     },
+    update_settings: async (changes) => {
+      for (const [key, value] of Object.entries(changes || {})) {
+        const ok = (key === 'first_run_done' && typeof value === 'boolean') || (key === 'adb' && typeof value === 'string');
+        if (!ok) throw { code: 'invalid_setting', message: `"${key}" cannot be set to ${JSON.stringify(value)}` };
+      }
+      Object.assign(state.app, changes);
+    },
+    clear_recovery: async (note) => {
+      state.recovery = null;
+      const entry = { ts: clock(), msg: note ? `Recovery cleared: ${note}` : 'Recovery cleared', level: 'warn' };
+      activity.push(entry);
+      emit({ type: 'activity', ...entry });
+    },
+    latest_identity: async () => null,
+    records_support: async () => ({ supported: false, reason: 'Backups need the desktop app.', operations: [], restart_needed: false }),
+    open_folder: async () => {},
     activity: async (limit = 500) => activity.slice(-limit),
   };
 }

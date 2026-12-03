@@ -6,7 +6,9 @@ import { DEFAULT_ROUTE, findRoute } from './routes.js';
 const ACTIVITY_LIMIT = 500;
 
 let state = {
-  app: { version: '', platform: '', theme: 'light' },
+  // first_run_done, adb and data_dir come from settings.json and the data root.
+  app: { version: '', platform: '', theme: 'light', first_run_done: true, adb: '', data_dir: '' },
+  loaded: false,
   device: null,
   devices: [],
   job: null,
@@ -45,6 +47,17 @@ export function setTheme(theme) {
   bridge.call('set_theme', theme).catch(() => {});
 }
 
+/** Saves whitelisted settings (first_run_done, adb); rejects with {code, message}. */
+export async function updateSettings(changes) {
+  await bridge.call('update_settings', changes);
+  setState({ app: { ...state.app, ...changes } });
+}
+
+export function finishFirstRun() {
+  setState({ app: { ...state.app, first_run_done: true } });
+  bridge.call('update_settings', { first_run_done: true }).catch(() => {});
+}
+
 export function selectDevice(serial) {
   return bridge.call('select_device', serial).catch(() => {});
 }
@@ -64,11 +77,15 @@ bridge.on('devices', (event) => {
   const device = devices.find((d) => d.serial === event.selected) || devices[0] || null;
   setState({ devices, device });
 });
-bridge.on('job', (event) => setState({ job: event }));
+bridge.on('job', (event) => {
+  setState({ job: event });
+  // A finished mutating job may have left (or removed) the recovery lock.
+  if (event.state !== 'running' && 'recovery_required' in event) refreshState();
+});
 bridge.on('activity', (event) => appendActivity([event]));
 
-/** Loads the initial state from Python (or the mock). */
-export async function loadState() {
+/** Reloads app, device, job and recovery state from Python (or the mock). */
+export async function refreshState() {
   try {
     const snapshot = await bridge.call('get_state');
     setState({
@@ -81,6 +98,12 @@ export async function loadState() {
   } catch (err) {
     console.error('get_state failed', err);
   }
+}
+
+/** Loads the initial state and the activity so far. */
+export async function loadState() {
+  await refreshState();
+  setState({ loaded: true });
   try {
     appendActivity(await bridge.call('activity', ACTIVITY_LIMIT));
   } catch (err) {

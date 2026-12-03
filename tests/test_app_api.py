@@ -236,11 +236,77 @@ class AppApiTests(unittest.TestCase):
         self.assertIn('Nothing was written', job['error'])
         self.assertIsNone(self.api.get_state()['recovery'])
 
+    def test_get_state_app_settings(self):
+        app = self.api.get_state()['app']
+        self.assertEqual((app['first_run_done'], app['adb'], app['data_dir']), (False, '', str(self.root)))
+
+    def test_update_settings_whitelist(self):
+        self.api.update_settings({'first_run_done': True, 'adb': '  /opt/adb  '})
+        stored = settings.load(self.root)
+        self.assertEqual((stored['first_run_done'], stored['adb'], stored['theme']), (True, '/opt/adb', 'light'))
+        for bad in ({'theme': 'dark'}, {'nope': 1}, {'first_run_done': 'yes'}, {'adb': 5}, 'x'):
+            with self.assertRaises(ApiError) as ctx:
+                self.api.update_settings(bad)
+            self.assertEqual(ctx.exception.code, 'invalid_setting', bad)
+        self.assertEqual(settings.load(self.root)['adb'], '/opt/adb')
+
+    def test_latest_identity(self):
+        self.assertIsNone(self.api.latest_identity('BX3TEST000000001'))
+        self.assertEqual(self.api.latest_identity('BX3TEST000000002')['id'], '20261130T180200Z-mock00000001')
+        self.assertIsNone(Api(Services(), self.bus, self.root).latest_identity('BX3TEST000000002'))
+
     def test_public_surface(self):
         public = {n for n in dir(self.api) if not n.startswith('_')}
         self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job', 'clear_recovery',
                                   'identity_status', 'identity_review', 'identity_discard', 'records_list',
-                                  'records_restore_plan', 'records_support', 'open_folder', 'activity'})
+                                  'records_restore_plan', 'records_support', 'open_folder', 'activity',
+                                  'update_settings', 'latest_identity'})
+
+
+class MockScenarioTests(unittest.TestCase):
+    def api(self, scenario):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        bus = EventBus()
+        return Api(mock.build_services(bus, self.root, step_seconds=0.01, scenario=scenario), bus, self.root)
+
+    def test_none(self):
+        state = self.api('none').get_state()
+        self.assertEqual((state['device'], state['devices']), (None, []))
+
+    def test_chip(self):
+        device = self.api('chip').get_state()['device']
+        self.assertEqual((device['serial'], device['mode'], device['chip'], device['supported']),
+                         (None, 'flash', 'MT6835', False))
+
+    def test_unauthorized(self):
+        device = self.api('unauthorized').get_state()['device']
+        self.assertEqual((device['mode'], device['supported']), ('unauthorized', False))
+
+    def test_baseos(self):
+        device = self.api('baseos').get_state()['device']
+        self.assertEqual((device['os_family'], device['supported'], device['unsupported_reason']),
+                         ('baseos', False, 'BaseOS is not supported in this beta'))
+
+    def test_recovery_is_simulated_without_a_marker_file(self):
+        api = self.api('recovery')
+        self.assertEqual(api.get_state()['recovery']['kind'], 'identity.write')
+        with self.assertRaises(ApiError) as ctx:
+            api.start_job('flash', {})
+        self.assertEqual(ctx.exception.code, 'recovery_required')
+        self.assertFalse((self.root / 'recovery-required.json').exists())
+        api.clear_recovery('checked the phone')
+        self.assertIsNone(api.get_state()['recovery'])
+
+    def test_scenario_from_environment(self):
+        from unittest import mock as umock
+        with umock.patch.dict('os.environ', {'BX_MOCK': 'none'}):
+            self.assertEqual(self.api(None).get_state()['devices'], [])
+
+    def test_unknown_scenario(self):
+        with self.assertRaises(ValueError):
+            self.api('bogus')
 
 
 if __name__ == '__main__':

@@ -49,9 +49,25 @@ class WebAssetsTests(unittest.TestCase):
 
     def test_every_route_has_a_screen(self):
         modules = ROUTE_MODULE_RE.findall((WEB / 'js' / 'routes.js').read_text(encoding='utf-8'))
-        self.assertEqual(len(modules), 8)
+        self.assertEqual(len(modules), 9)
         for module in modules:
             self.assertTrue((WEB / 'js' / 'screens' / module).is_file(), module)
+
+    def test_all_routes_have_screens(self):
+        # Every SideNav route (and the recovery route) renders a real screen that app.js imports,
+        # and the device state screens app.js shows before a device task exist.
+        app = (WEB / 'js' / 'app.js').read_text(encoding='utf-8')
+        modules = ROUTE_MODULE_RE.findall((WEB / 'js' / 'routes.js').read_text(encoding='utf-8'))
+        self.assertIn('states/Recovery.js', modules)
+        for module in modules:
+            self.assertNotEqual(module, 'Placeholder.js')
+            self.assertTrue((WEB / 'js' / 'screens' / module).is_file(), module)
+            self.assertIn(f"'./screens/{module}'", app, module)
+        for name in ('FirstRun', 'Home', 'Logs', 'Settings'):
+            self.assertTrue((WEB / 'js' / 'screens' / f'{name}.js').is_file(), name)
+        for name in ('NoDevice', 'ChipOnly', 'WrongMode', 'Unsupported', 'Recovery'):
+            self.assertTrue((WEB / 'js' / 'screens' / 'states' / f'{name}.js').is_file(), name)
+            self.assertIn(f"'./screens/states/{name}.js'", app, name)
 
     def test_fonts_are_open(self):
         css = (WEB / 'styles' / 'toolkit.css').read_text(encoding='utf-8')

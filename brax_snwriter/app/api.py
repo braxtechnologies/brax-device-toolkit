@@ -12,6 +12,8 @@ from brax_snwriter.app import settings
 from brax_snwriter.app.services.selection import selected_device
 
 THEMES = ('light', 'dark')
+# Settings the UI may change through update_settings, with the type each must have.
+EDITABLE_SETTINGS = {'first_run_done': bool, 'adb': str}
 
 
 class ApiError(Exception):
@@ -52,9 +54,11 @@ class Api:
         monitor, jobs = self._services.monitor, self._services.jobs
         devices = list(monitor.devices()) if monitor else []
         device = selected_device(monitor)
+        values = settings.load(self._root)
         return {
             'app': {'version': __version__, 'platform': platform.system() or sys.platform,
-                    'theme': settings.load(self._root)['theme']},
+                    'theme': values['theme'], 'first_run_done': values['first_run_done'],
+                    'adb': values['adb'], 'data_dir': str(self._root)},
             'device': device,
             'devices': devices,
             'job': jobs.current() if jobs else None,
@@ -66,6 +70,18 @@ class Api:
             raise ApiError('invalid_theme', f'Unknown theme "{theme}"')
         values = settings.load(self._root)
         values['theme'] = theme
+        settings.save(self._root, values)
+
+    def update_settings(self, changes):
+        """Saves first_run_done and/or adb (the theme has set_theme); anything else is refused."""
+        if not isinstance(changes, dict):
+            raise ApiError('invalid_setting', 'Settings must be given as name and value pairs')
+        for name, value in changes.items():
+            kind = EDITABLE_SETTINGS.get(name)
+            if kind is None or not isinstance(value, kind):
+                raise ApiError('invalid_setting', f'"{name}" cannot be set to {value!r}')
+        values = settings.load(self._root)
+        values.update({name: value.strip() if isinstance(value, str) else value for name, value in changes.items()})
         settings.save(self._root, values)
 
     def select_device(self, serial):
@@ -123,6 +139,11 @@ class Api:
     def records_support(self):
         """Whether identity backup/restore can run on the selected phone, and why not."""
         return _need(self._services.records, 'Records').support(self._selected())
+
+    def latest_identity(self, serial):
+        """The newest identity backup of a serial, or None (read-only; None without records)."""
+        records = self._services.records
+        return records.latest_identity(serial) if records and serial else None
 
     def records_restore_plan(self, record_id, include_identity):
         records = _need(self._services.records, 'Records')

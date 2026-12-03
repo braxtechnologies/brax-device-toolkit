@@ -4,6 +4,7 @@ import { useEffect, useState } from '../../vendor/hooks.mjs';
 import { html } from '../html.js';
 import { bridge } from '../bridge.js';
 import { useStore } from '../store.js';
+import { errorText, failure, when } from '../format.js';
 import { Note } from '../components/Note.js';
 import { Pill } from '../components/Pill.js';
 import { Stepper } from '../components/Stepper.js';
@@ -15,22 +16,6 @@ const STEPS = {
   'records.restore': ['Enter service mode', 'Write & read back', 'Restart & verify', 'Back to normal'],
 };
 const LATER = 'Coming in a later 0.1.0-beta build.';
-
-function when(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
-// The title of a refused job already says nothing was written; the message need not repeat it.
-function failure(job) {
-  return job.nothing_written ? String(job.error || '').replace(/\s*Nothing was written to the phone\.$/, '') : job.error;
-}
-
-function errorText(err) {
-  return (err && err.message) || String(err);
-}
 
 function JobPanel({ job, onCancel, onDismiss }) {
   const steps = STEPS[job.kind];

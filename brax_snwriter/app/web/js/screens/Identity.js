@@ -5,6 +5,7 @@ import { useEffect, useState } from '../../vendor/hooks.mjs';
 import { html } from '../html.js';
 import { bridge } from '../bridge.js';
 import { useStore } from '../store.js';
+import { errorText, failure, when } from '../format.js';
 import { Note } from '../components/Note.js';
 import { Pill } from '../components/Pill.js';
 import { Stepper } from '../components/Stepper.js';
@@ -30,22 +31,6 @@ const LABELS = {
 const RESTART_SECONDS = 120;
 const LEGAL = 'Changing an IMEI to a value not assigned to this phone is illegal in many countries. Use your own IMEIs from your backups.';
 const CONFIRM_WORD = 'WRITE';
-
-function when(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
-// The title of a refused job already says nothing was written; the message need not repeat it.
-function failure(job) {
-  return job.nothing_written ? String(job.error || '').replace(/\s*Nothing was written to the phone\.$/, '') : job.error;
-}
-
-function errorText(err) {
-  return (err && err.message) || String(err);
-}
 
 function baseName(path) {
   return String(path || '').split(/[\\/]/).filter(Boolean).pop() || '';

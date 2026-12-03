@@ -2,14 +2,9 @@
 // Entries are {ts, msg, level} with level 'info', 'ok', 'warn' or 'error'.
 import { useState } from '../../vendor/hooks.mjs';
 import { html } from '../html.js';
+import { clock } from '../format.js';
 
-const LEVEL_CLASS = { ok: 'okc', warn: 'wc', error: 'rc' };
-
-// Python sends ISO timestamps; show the clock time. Other strings pass through unchanged.
-function clock(ts) {
-  const m = /^\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)/.exec(ts || '');
-  return m ? m[1] : ts;
-}
+export const LEVEL_CLASS = { ok: 'okc', warn: 'wc', error: 'rc' };
 
 function dotClass(job) {
   if (job && job.state === 'running') return 'acc';

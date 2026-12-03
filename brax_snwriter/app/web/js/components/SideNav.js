@@ -14,7 +14,7 @@ const ICONS = {
 };
 const NOTES = { identity: 'IMEI, serial, MAC' };
 // While a recovery is pending, only these stay reachable.
-const OPEN_DURING_RECOVERY = new Set(['install', 'logs']);
+const OPEN_DURING_RECOVERY = new Set(['home', 'install', 'logs', 'settings']);
 
 export function SideNav({ route, locked = false, onNavigate }) {
   return html`
