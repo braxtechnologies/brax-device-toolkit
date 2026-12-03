@@ -338,6 +338,29 @@ class AppApiTests(unittest.TestCase):
         self.assertTrue(self.api.get_state()['spflash_tool'].endswith('SPFlashToolV6.sh'))
         self.assertIsNone(Api(Services(), self.bus, self.root).get_state()['spflash_tool'])
 
+    def test_spflash_tool_lookup_is_cached_until_the_setting_changes(self):
+        dump = self.api._services.dump
+        with patch.object(dump, 'tool', return_value='/a/SPFlashToolV6.sh') as tool:
+            self.api.get_state()
+            self.api.get_state()
+            self.assertEqual(tool.call_count, 1)
+            self.api.update_settings({'adb': '/opt/adb'})
+            self.api.get_state()
+            self.assertEqual(tool.call_count, 1)
+            tool.return_value = None
+            self.api.update_settings({'spflash': '/b'})
+            self.assertIsNone(self.api.get_state()['spflash_tool'])
+            self.api.get_state()
+            self.assertEqual(tool.call_count, 2)
+
+    def test_dump_inspect_package_os_error_is_refused(self):
+        with patch.object(self.api._services.dump, 'inspect_package',
+                          side_effect=OSError(28, 'No space left on device')):
+            with self.assertRaises(ApiError) as ctx:
+                self.api.dump_inspect_package('/p/pkg.zip')
+        self.assertEqual(ctx.exception.code, 'package_refused')
+        self.assertIn('No space left on device', ctx.exception.message)
+
     def test_dump_api(self):
         support = self.api.dump_support()
         self.assertEqual((support['supported'], support['restart_needed']), (True, False))

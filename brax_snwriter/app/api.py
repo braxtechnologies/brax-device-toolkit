@@ -65,6 +65,7 @@ class Api:
         self._root = Path(data_root)
         # Opens the package dialog; replaced in tests. None: the pywebview dialog (not in --mock).
         self._pick_file = pick_file
+        self._spflash_tool = None  # (found path or None,) once looked up; cleared when spflash changes
 
     def get_state(self):
         monitor, jobs = self._services.monitor, self._services.jobs
@@ -82,11 +83,19 @@ class Api:
             'adb_error': monitor.adb_error() if monitor and hasattr(monitor, 'adb_error') else None,
             'job': jobs.current() if jobs else None,
             # The SP Flash Tool launcher found from the spflash setting or the usual places, or None.
-            'spflash_tool': dump.tool() if dump else None,
+            'spflash_tool': self._spflash(dump),
             'recovery': jobs.recovery() if jobs else None,
             # An identity write not verified yet, possibly left by an earlier run of the app.
             'pending_verify': self._services.identity.pending_verify() if self._services.identity else None,
         }
+
+    def _spflash(self, dump):
+        """The SP Flash Tool launcher, looked up once (the lookup scans folders) until spflash changes."""
+        if dump is None:
+            return None
+        if self._spflash_tool is None:
+            self._spflash_tool = (dump.tool(),)
+        return self._spflash_tool[0]
 
     def set_theme(self, theme):
         if theme not in THEMES:
@@ -106,6 +115,8 @@ class Api:
         values = settings.load(self._root)
         values.update({name: value.strip() if isinstance(value, str) else value for name, value in changes.items()})
         settings.save(self._root, values)
+        if 'spflash' in changes:
+            self._spflash_tool = None
 
     def select_device(self, serial):
         _need(self._services.monitor, 'Device monitor').select(serial)
@@ -204,6 +215,10 @@ class Api:
             return dump.inspect_package(path)
         except ValueError as exc:
             raise ApiError('package_refused', str(exc)) from exc
+        except OSError as exc:
+            reason = exc.strerror or str(exc) or type(exc).__name__
+            raise ApiError('package_refused', f'The package could not be read or unpacked: {reason}. Check '
+                                              'that the file is readable and the disk has free space.') from exc
 
     def pick_package(self):
         """Asks the user for an SP Flash package; its path, or None if the dialog was cancelled."""
