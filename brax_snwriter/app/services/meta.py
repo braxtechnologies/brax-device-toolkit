@@ -78,7 +78,11 @@ def enter_meta(ctx, device, profile, adb, operation='imei'):
             raise ValueError('The USB port of this phone is not known. Unplug it, plug it in again and retry.')
         ctx.log({'msg': f'Restart the phone now. {profile.label} enters service mode only while it starts.',
                  'level': 'warn'})
-        result = boot_meta_from_preloader(serial, location, report=report, profile=profile)
+        ctx.awaiting_restart(True)  # the screens show the restart hint and countdown from this flag
+        try:
+            result = boot_meta_from_preloader(serial, location, report=report, profile=profile)
+        finally:
+            ctx.awaiting_restart(False)
     return {'port': result['port'], 'usb_location': usb_device_location(result['usb_location'])}
 
 

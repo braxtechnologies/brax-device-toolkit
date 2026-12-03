@@ -53,6 +53,7 @@ def values_of(records):
 class FakeCtx:
     def __init__(self):
         self.steps, self.logs, self.record_dir, self.cancelled = [], [], None, False
+        self.restart_flags = []
 
     def step(self, name):
         self.steps.append(name)
@@ -62,6 +63,9 @@ class FakeCtx:
 
     def progress(self, done, total):
         pass
+
+    def awaiting_restart(self, waiting):
+        self.restart_flags.append(waiting)
 
 
 class RecordsTestBase(unittest.TestCase):
@@ -388,6 +392,22 @@ class MetaHelperTests(unittest.TestCase):
         self.assertIs(boot.call_args.kwargs['profile'], profiles.UBUNTU_TOUCH)
         check.assert_not_called()
         self.assertTrue(any('Restart the phone now' in e['msg'] for e in ctx.logs))
+        self.assertEqual(ctx.restart_flags, [True, False])  # waiting for the manual restart, then not
+
+    def test_enter_meta_without_adb_clears_restart_wait_on_timeout(self):
+        ctx = FakeCtx()
+        with mock.patch.object(meta, 'boot_meta_from_preloader', side_effect=TimeoutError('no META')):
+            with self.assertRaises(TimeoutError):
+                meta.enter_meta(ctx, ut_device(), profiles.UBUNTU_TOUCH, None)
+        self.assertEqual(ctx.restart_flags, [True, False])
+
+    def test_enter_meta_with_adb_does_not_wait_for_a_restart(self):
+        ctx = FakeCtx()
+        device = ut_device(fingerprint=profiles.BASEOS.fingerprint, profile='baseos')
+        with mock.patch.object(meta, 'check_connection', return_value={'usb_location': '3-1'}), \
+                mock.patch.object(meta, 'boot_meta', return_value={'port': 'COM5', 'usb_location': '3-1'}):
+            meta.enter_meta(ctx, device, profiles.BASEOS, '/usr/bin/adb')
+        self.assertEqual(ctx.restart_flags, [])
 
     def test_enter_meta_with_adb_checks_connection_first(self):
         device = ut_device(fingerprint=profiles.BASEOS.fingerprint, profile='baseos')

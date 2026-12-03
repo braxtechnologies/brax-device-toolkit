@@ -9,6 +9,7 @@ import { Note } from '../components/Note.js';
 import { Pill } from '../components/Pill.js';
 import { Stepper } from '../components/Stepper.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
+import { RestartHint } from '../components/RestartHint.js';
 
 // Must match the step names in app/services/records.py.
 const STEPS = {
@@ -30,8 +31,7 @@ function JobPanel({ job, onCancel, onDismiss }) {
       <div class="row"><span class="h3 grow">${title}</span>
         ${running ? html`<span class="spin"></span>` : null}</div>
       <${Stepper} steps=${steps} current=${current} failedAt=${failedAt} />
-      ${running && job.step === 'Enter service mode' ? html`
-        <span class="sm t4">If the activity log asks you to restart the phone, do it now. The phone is caught as it starts.</span>` : null}
+      ${running && job.awaiting_restart ? html`<${RestartHint} job=${job} />` : null}
       ${job.state === 'failed' ? html`
         <${Note} tone="risk" title=${job.nothing_written ? 'Stopped. Nothing was written to the phone.' : 'Stopped.'}>${failure(job)}${job.recovery_required
           ? ' The phone may have been changed; keep the backups and resolve it on the Recovery screen.' : ''}<//>` : null}

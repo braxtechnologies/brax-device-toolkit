@@ -136,6 +136,8 @@ class AppApiTests(unittest.TestCase):
         before = len(self.api.records_list())
         self.api.start_job('records.backup', {})
         self.assertEqual(self.wait_job()['state'], 'done')
+        waits = [e['awaiting_restart'] for e in self.bus.history() if e['type'] == 'job']
+        self.assertEqual((waits.count(True), waits[-1]), (1, False))  # Ubuntu Touch is restarted by hand
         listed = self.api.records_list()
         self.assertEqual((len(listed), listed[0]['serial']), (before + 1, 'BX3TEST000000002'))
         other = next(r['id'] for r in listed if r['serial'] != 'BX3TEST000000002')

@@ -59,6 +59,7 @@ def snapshot(serial=SERIAL, first=IMEI1, second=IMEI2):
 class FakeCtx:
     def __init__(self):
         self.steps, self.logs, self.record_dir, self.cancelled = [], [], None, False
+        self.restart_flags = []
 
     def step(self, name):
         self.steps.append(name)
@@ -68,6 +69,9 @@ class FakeCtx:
 
     def progress(self, done, total):
         pass
+
+    def awaiting_restart(self, waiting):
+        self.restart_flags.append(waiting)
 
 
 class FakeMetaSession:

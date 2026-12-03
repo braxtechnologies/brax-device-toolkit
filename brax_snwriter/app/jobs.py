@@ -56,6 +56,10 @@ class JobContext:
     def progress(self, done, total):
         self._runner._update(self._job_id, done=done, total=total, activity=f'{done}/{total}')
 
+    def awaiting_restart(self, waiting):
+        """Marks the job as waiting (or no longer waiting) for the user to restart the phone."""
+        self._runner._update(self._job_id, awaiting_restart=bool(waiting), activity=None)
+
     def log(self, entry):
         """Adds an activity line; entry may carry 'msg' and 'level', otherwise it is dumped as JSON."""
         msg = entry.get('msg') or json.dumps(entry, default=str)
@@ -88,8 +92,9 @@ class JobRunner:
             ctx = JobContext(self, job_id, cancel, record_dir)
             if mutating:
                 self._write_marker(job_id, kind, ctx)
+            # awaiting_restart: the job waits for the user to restart the phone by hand.
             self._job = {'type': 'job', 'id': job_id, 'kind': kind, 'state': 'running', 'step': None,
-                         'done': None, 'total': None, 'result': None, 'error': None}
+                         'done': None, 'total': None, 'result': None, 'error': None, 'awaiting_restart': False}
             self._publish(f'Started {kind}')
         threading.Thread(target=self._run, args=(job_id, kind, fn, ctx, mutating), daemon=True).start()
         return job_id
@@ -152,7 +157,7 @@ class JobRunner:
                     extra['recovery_required'] = True
                     note = f' (recovery marker could not be removed: {exc})'
             finally:
-                self._job.update(state=state, result=result, error=error, **extra)
+                self._job.update(state=state, result=result, error=error, awaiting_restart=False, **extra)
                 msg = {'done': f'Finished {kind}', 'cancelled': f'Cancelled {kind}'}.get(state) \
                     or f'Failed {kind}: {error}'
                 self._publish(msg + note, state)
@@ -174,7 +179,10 @@ class JobRunner:
             if not self._job or self._job['id'] != job_id:
                 return
             self._job.update(fields)
-            self._publish(activity)
+            if activity is None:
+                self._bus.emit(dict(self._job))
+            else:
+                self._publish(activity)
 
     def _publish(self, msg, state=None):
         self._bus.emit(dict(self._job))

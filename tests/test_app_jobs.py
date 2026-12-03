@@ -51,6 +51,25 @@ class JobRunnerTests(unittest.TestCase):
         failed = [e for e in self.bus.history() if e['type'] == 'job' and e['state'] == 'failed'][-1]
         self.assertTrue(failed['recovery_required'])
 
+    def test_awaiting_restart_flag_is_sent_on_job_events(self):
+        gate, seen = threading.Event(), threading.Event()
+
+        def fn(ctx):
+            ctx.awaiting_restart(True)
+            seen.set()
+            gate.wait(5)
+            return {}
+        self.runner.start('records.restore', fn, mutating=False)
+        self.assertTrue(seen.wait(5))
+        jobs = [e for e in self.bus.history() if e['type'] == 'job']
+        self.assertFalse(jobs[0]['awaiting_restart'])
+        self.assertTrue(jobs[-1]['awaiting_restart'])
+        self.assertTrue(self.runner.current()['awaiting_restart'])
+        gate.set()
+        done = wait_finished(self.runner)
+        self.assertFalse(done['awaiting_restart'])  # a finished job never waits for a restart
+        self.assertFalse([e for e in self.bus.history() if e['type'] == 'job'][-1]['awaiting_restart'])
+
     def test_success_clears_marker(self):
         self.runner.start('write', lambda ctx: {'ok': 1}, mutating=True)
         job = wait_finished(self.runner)

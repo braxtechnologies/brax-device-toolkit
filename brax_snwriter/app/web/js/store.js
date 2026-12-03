@@ -79,6 +79,9 @@ bridge.on('devices', (event) => {
   const device = devices.find((d) => d.serial === event.selected) || devices[0] || null;
   setState({ devices, device, adb_error: event.adb_error || null });
 });
+// A job event carries id, kind, state, step, done, total, result, error, awaiting_restart (the job
+// waits for the user to restart the phone by hand; the screens show RestartHint) and, once finished,
+// nothing_written / recovery_required.
 bridge.on('job', (event) => {
   setState({ job: event });
   // A finished mutating job may have left (or removed) the recovery lock.

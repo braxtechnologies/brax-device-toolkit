@@ -10,6 +10,7 @@ import { Note } from '../components/Note.js';
 import { Pill } from '../components/Pill.js';
 import { Stepper } from '../components/Stepper.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
+import { RestartHint } from '../components/RestartHint.js';
 
 const STEPS = ['Prepare', 'Values', 'Review', 'Confirm', 'Write & read back', 'Restart & verify'];
 // Must match the step names in app/services/identity.py.
@@ -28,7 +29,6 @@ const JOB_TITLES = {
 const LABELS = {
   imei1: 'IMEI · SIM 1', imei2: 'IMEI · SIM 2', serial: 'Serial number', bluetooth: 'Bluetooth MAC', wifi: 'Wi-Fi MAC',
 };
-const RESTART_SECONDS = 120;
 const LEGAL = 'Changing an IMEI to a value not assigned to this phone is illegal in many countries. Use your own IMEIs from your backups.';
 const CONFIRM_WORD = 'WRITE';
 
@@ -52,25 +52,7 @@ function prefill(prepared, written) {
   return values;
 }
 
-function Countdown({ seconds }) {
-  const [left, setLeft] = useState(seconds);
-  useEffect(() => {
-    const timer = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const text = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-  return html`<span class="v">${text}</span>`;
-}
-
-function RestartHint({ job }) {
-  return html`
-    <${Note} tone="warn" title="Restart the phone yourself now.">
-      Hold the power button until the phone restarts and leave the cable in. Ubuntu Touch enters service mode
-      only while it starts, so the toolkit catches it then. Waiting <${Countdown} key=${`${job.id}-${job.step}`}
-        seconds=${RESTART_SECONDS} /> more.<//>`;
-}
-
-function JobPanel({ job, restartNeeded, onCancel, onDismiss }) {
+function JobPanel({ job, onCancel, onDismiss }) {
   const steps = JOB_STEPS[job.kind];
   const at = Math.max(0, steps.indexOf(job.step));
   const running = job.state === 'running';
@@ -80,7 +62,7 @@ function JobPanel({ job, restartNeeded, onCancel, onDismiss }) {
       <div class="row"><span class="h3 grow">${JOB_TITLES[job.kind]}</span>
         ${running ? html`<span class="spin"></span>` : null}</div>
       <${Stepper} steps=${steps} current=${job.state === 'done' ? steps.length : at} failedAt=${failedAt} />
-      ${running && restartNeeded && job.step === 'Enter service mode' ? html`<${RestartHint} job=${job} />` : null}
+      ${running && job.awaiting_restart ? html`<${RestartHint} job=${job} />` : null}
       ${job.state === 'failed' ? html`
         <${Note} tone="risk" title=${job.nothing_written ? 'Stopped. Nothing was written to the phone.' : 'Stopped.'}>
           ${failure(job)}${!job.recovery_required ? '' : job.kind === 'identity.verify'
@@ -359,7 +341,6 @@ export function Identity() {
   else if (confirming) [at, title] = [3, 'Confirm the write.'];
   else if (stage === 'review') [at, title] = [2, 'Review what will be written.'];
   else [at, title] = [1, 'Check the values to write.'];
-  const restartNeeded = !!(prepared ? prepared.restart_needed : status && status.restart_needed);
   const showJob = job && dismissed !== job.id
     && (job.state !== 'done' || job.kind === 'identity.leave' || (job.result && job.result.cancelled));
   const leave = () => start('identity.leave', {});
@@ -376,7 +357,7 @@ export function Identity() {
     <${Stepper} steps=${STEPS} current=${at} />
     ${error ? html`<${Note} tone="risk">${error}<//>` : null}
     ${showJob ? html`
-      <${JobPanel} job=${job} restartNeeded=${restartNeeded}
+      <${JobPanel} job=${job}
         onCancel=${() => bridge.call('cancel_job', job.id).catch(() => {})} onDismiss=${() => setDismissed(job.id)} />` : null}
     ${verified ? html`<${DoneView} result=${job.result} onDone=${() => setDismissed(job.id)} />` : null}
     ${!verified && !prepared ? html`

@@ -183,10 +183,16 @@ class MockRecords:
         return rid
 
 
-def _steps(ctx, steps, step_seconds):
+def _steps(ctx, steps, step_seconds, restart_at=()):
+    """Runs simulated steps; at the steps in restart_at the job waits for a (simulated) manual restart."""
     for i, step in enumerate(steps, 1):
         ctx.step(step)
+        if step in restart_at:
+            ctx.log({'msg': 'Restart the phone now (simulated)', 'level': 'warn'})
+            ctx.awaiting_restart(True)
         time.sleep(step_seconds)
+        if step in restart_at:
+            ctx.awaiting_restart(False)
         ctx.progress(i, len(steps))
 
 
@@ -196,9 +202,8 @@ def _records_jobs(records, monitor, step_seconds):
         support = identity_support(device)
         if not support['supported']:
             raise ValueError(support['reason'])
-        if support['restart_needed']:
-            ctx.log({'msg': 'Restart the phone now (simulated)', 'level': 'warn'})
-        _steps(ctx, BACKUP_STEPS, step_seconds)
+        restart_at = BACKUP_STEPS[:1] if support['restart_needed'] else ()
+        _steps(ctx, BACKUP_STEPS, step_seconds, restart_at)
         if ctx.cancelled:
             raise JobCancelled()
         return {'record_id': records.add(device['serial']), 'normal_confirmed': False}
@@ -214,7 +219,9 @@ def _records_jobs(records, monitor, step_seconds):
             raise nothing_written('Copying identity from another phone needs the legal acknowledgment')
         if not plan['restore']:
             raise nothing_written('Nothing to restore: every value in this backup is left out for this phone')
-        _steps(ctx, RESTORE_STEPS, step_seconds)
+        # Without ADB the phone is restarted by hand to enter service mode, and again to verify.
+        restart_at = (RESTORE_STEPS[0], RESTORE_STEPS[2]) if identity_support(device)['restart_needed'] else ()
+        _steps(ctx, RESTORE_STEPS, step_seconds, restart_at)
         return {'restored': [i['value'] for i in plan['restore']], 'written': True, 'verified': True,
                 'initialized_blank': [], 'normal_confirmed': False,
                 'message': 'IMEIs restored and verified after a restart (simulated).'}
@@ -252,7 +259,12 @@ class MockIdentity(IdentityService):
             raise ValueError('selected physical port already has a META/preloader endpoint; inspect first')
         if not profile.adb:
             ctx.log({'msg': 'Restart the phone now (simulated)', 'level': 'warn'})
-        self._pause(ctx)
+            ctx.awaiting_restart(True)
+        try:
+            self._pause(ctx)
+        finally:
+            if not profile.adb:
+                ctx.awaiting_restart(False)
         self._in_meta.add(device['serial'])
         return {'port': self._port_of(device['serial']), 'usb_location': device.get('usb_location')}
 
