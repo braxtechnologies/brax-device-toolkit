@@ -3,8 +3,10 @@
 The toolkit runs from source on Debian, Ubuntu and Linux Mint (x86-64). It's the same
 app as the Windows build (0.1.0-beta M1), with the same supported phone (BraX3) and
 the same safety checks. iodéOS and Ubuntu Touch are detected; identity backup,
-restore, write and verify are available on Ubuntu Touch (IMEI) and pending hardware
-verification on iodéOS. Install OS, PC Setup, Rescue and the Logs bundle come in
+restore, write and verify are available on Ubuntu Touch (IMEI). On iodéOS the
+identity backup is read-only over ADB; restore and write are not available there,
+because iodéOS has no service (META) mode. The factory partitions backup (a
+read-only dump through SP Flash Tool v6) was verified on Linux with iodéOS 7.10. Install OS, PC Setup, Rescue and the Logs bundle come in
 later beta builds. This page covers setup and what's different on Linux.
 
 **Status:** Linux support is new. On November 18, 2026, these steps passed on a
@@ -19,7 +21,7 @@ high speed:
   eMMC and its 68-partition table were read, and the reboot command was accepted.
   The phone then booted normally.
 
-Not yet verified from Linux with this build: identity backup, restore and write on iodéOS, META entry and return, identifier repair and record
+Not yet verified from Linux with this build: the Ubuntu Touch factory partitions dump (it needs a manual restart), META entry and return, identifier repair and record
 backup (these need BaseOS build 58 / P18), native BaseOS installation and SP Flash
 Tool flashing. Check results carefully after the first runs of those flows.
 
@@ -31,7 +33,7 @@ Tool flashing. Check results carefully after the first runs of those flows.
 | Qt runtime libraries | `sudo apt install libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-shape0 libxcb-randr0 libxcb-xinerama0 libnss3` (the setup script lists the missing ones) |
 | ADB | `sudo apt install adb`, or Android SDK platform-tools (`~/Android/Sdk/platform-tools/adb` is found automatically) |
 | USB/serial access | udev rules in `linux/70-brax3.rules` (installed by the setup script) |
-| SP Flash Tool (optional) | The **Linux** v6 build, extracted as a whole folder; the Windows build does not run here |
+| SP Flash Tool (optional; needed for the factory partitions backup) | The **Linux** v6 build, extracted as a whole folder; the Windows build does not run here. See [SP Flash Tool setup](#sp-flash-tool-setup) |
 
 No USB drivers are needed: the kernel's `cdc_acm` driver exposes the preloader,
 BROM and META ports as `/dev/ttyACM*`.
@@ -55,6 +57,26 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
 Replug the phone after installing the rules.
+
+## SP Flash Tool setup
+
+The factory partitions backup reads proinfo, nvcfg, nvdata, nvram, protect1, protect2
+and persist (about 235 MB, about 1-2 minutes) through SP Flash Tool v6. It is
+read-only and the dump is never written back to a phone.
+
+1. Extract the Linux v6 build as a whole folder. The app finds it automatically in
+   `~/Programs/*`, `~/SP_Flash_Tool*` or `<data folder>/tools/*` (the data folder is
+   `~/BraxDeviceToolkit`). Elsewhere, set its folder in Settings.
+2. Keep the phone OS's SP Flash package (`*-spflash.zip`) at hand. If a `.sha256` or
+   `.md5` file sits next to it, the app verifies it; otherwise it uses the package
+   with a warning.
+3. Install the udev rules (`linux/70-brax3.rules`, see Setup) so the download-mode
+   port is accessible, and replug the phone.
+
+iodéOS phones restart into download mode by themselves over ADB. On Ubuntu Touch the
+app asks for a manual restart: hold Power until the phone turns off. The dump is
+saved in `~/BraxDeviceToolkit/dumps/<record>/` (owner-only permissions) with a
+manifest and a sha256 per partition.
 
 ## Differences from Windows
 

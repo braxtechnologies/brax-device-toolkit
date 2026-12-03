@@ -14,7 +14,9 @@ installation, formatting and PC setup are not part of this build.
 | Supported phone | BraX3 only. Any other phone is shown as unsupported. |
 | OS detection | iodéOS and Ubuntu Touch are detected. Any other OS gets an Unsupported state with its reason. |
 | Identity backup, restore, write and verify (IMEI) on Ubuntu Touch | Available on Linux only. On Windows the app refuses it in this beta, because entering service mode there is not tested yet. |
-| Identity backup, restore, write and verify on iodéOS | Not supported in this beta. The phone is detected, but identity operations are refused until reading the identity in service mode has been verified on real hardware. |
+| Identity backup on iodéOS (over ADB) | Read-only; the phone does not restart. Reads the serial, IMEI SIM 1/2 and Bluetooth MAC through USB debugging on iodéOS 7.10 builds the app recognises. |
+| Identity restore and write on iodéOS | Not available: iodéOS has no service (META) mode. |
+| Factory partitions backup | Read-only dump of proinfo, nvcfg, nvdata, nvram, protect1, protect2 and persist (about 235 MB, about 1-2 minutes) through the vendor SP Flash Tool v6. Also decodes the factory Wi-Fi and Bluetooth MAC from nvdata. Verified on Linux with iodéOS 7.10; Windows is untested; the Ubuntu Touch dump is pending a manual-restart test. |
 | Install OS, PC Setup, Rescue and Logs bundle | Not in this build; they come in later beta builds |
 | Home, first run, Logs and Settings (light or dark theme) | Available |
 
@@ -45,6 +47,9 @@ currently unsigned.
 | USB debugging enabled and authorized | Let this computer talk to the phone through ADB |
 | Microsoft Edge WebView2 runtime (Windows) | Draws the app window; present on current Windows 10/11 |
 | Assigned device identifiers | Supply the IMEIs for a write |
+| SP Flash Tool v6 (factory partitions backup only) | Reads the partitions. Found automatically in `~/Programs/*`, `~/SP_Flash_Tool*` or `<data folder>/tools/*`, or set its folder in Settings. |
+| The phone OS's SP Flash package (`*-spflash.zip`), same backup | Tells the tool the partition layout. It is checked against a `.sha256` or `.md5` file beside it; without one it is used with a warning. |
+| MTK USB driver (Windows) or the udev rules (Linux), same backup | Lets the computer talk to the phone in download mode |
 
 ADB and USB drivers are separate downloads. Extract platform-tools completely and
 keep its companion DLLs.
