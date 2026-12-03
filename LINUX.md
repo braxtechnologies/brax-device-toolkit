@@ -73,11 +73,13 @@ read-only and the dump is never written back to a phone.
 3. Install the udev rules (`linux/70-brax3.rules`, see Setup) so the download-mode
    port is accessible, and replug the phone.
 
-iodéOS phones restart into download mode by themselves over ADB. Ubuntu Touch phones
-restart automatically when developer mode (ADB) is on and the screen is unlocked (the app
-asks you to unlock it); otherwise the app asks for a manual restart: hold Power until the
-phone turns off. The same applies when Ubuntu Touch enters service mode for the identity
-backup, restore, write and verify. SP Flash reads the
+iodéOS phones restart into download mode by themselves over ADB. When developer mode
+(ADB) is on, an Ubuntu Touch phone restarts by itself once its screen is unlocked (the app
+asks you to unlock it, or to hold Power, and catches the phone either way); otherwise the
+app asks for a manual restart: hold Power until the phone turns off. The automatic restart
+applies to the factory partitions backup and to entering service mode for the identity
+backup, restore and write. Restart & verify, and the check after a restore, still ask for
+a manual restart: the phone has just left service mode and is not back on ADB yet. SP Flash reads the
 first phone that enters download mode, so on Ubuntu Touch the backup is refused unless
 that phone is the only one connected. On iodéOS the Bluetooth MAC read over ADB before
 the restart must match the one in the dump, otherwise nothing is saved as a verified
