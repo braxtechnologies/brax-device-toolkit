@@ -1,0 +1,36 @@
+/* App chrome: the per-component styles from the prototype's TopBar, SideNav and ActivityDrawer boards. */
+html,body{margin:0;height:100%}
+#root{height:100%}
+.app{height:100%}
+
+/* header and device panel (TopBar.dc.html) */
+.tb{position:relative;flex:none}
+.tb-h{display:flex;align-items:center;gap:14px;height:44px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--line)}
+.tb-brand{font-family:var(--display);font-weight:600;font-size:20px;letter-spacing:-.02em;color:var(--t1)}
+.tb-d{display:flex;align-items:stretch;background:var(--surface);border-bottom:1px solid var(--line);min-height:88px;flex-wrap:wrap}
+.tb-c{display:flex;flex-direction:column;justify-content:center;gap:3px;padding:10px 18px;border-left:1px solid var(--line);min-width:0;flex:1 1 150px}
+.tb-c:first-child{border-left:0;flex:1.25 1 220px;flex-direction:row;align-items:center;justify-content:flex-start;gap:14px}
+.tb-c.full{flex:1 1 100%}
+.tb-c.wide{flex-grow:1.3}
+.tb-c.narrow{flex:0 1 120px}
+.tb-big{font-family:var(--display);font-weight:600;font-size:14px;color:var(--t1);line-height:1.3}
+.tb-x{appearance:none;border:1px solid var(--line2);background:transparent;color:var(--t2);font-family:var(--display);font-weight:600;font-size:11px;letter-spacing:.08em;text-transform:uppercase;height:28px;padding:0 10px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.tb-x.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.tb-x.devs{height:22px;padding:0 8px;font-size:10px;align-self:flex-start;margin-top:2px}
+.tb-menu{position:absolute;top:84px;left:16px;width:320px;z-index:40;padding:6px;gap:2px;box-shadow:var(--sh3)}
+.phone.mini{width:22px;height:38px;border-radius:5px}
+
+/* task sidebar (SideNav.dc.html) */
+.sn{display:flex;flex-direction:column;gap:2px;padding:12px 10px;background:var(--surface);min-height:100%}
+.bx a.sn-i{display:flex;align-items:flex-start;gap:10px;padding:9px 10px;border-radius:8px;color:var(--t2);text-decoration:none;font-family:var(--display);font-weight:600;font-size:13px;line-height:1.35}
+.bx a.sn-i:hover{background:var(--inset2);color:var(--t1)}
+.bx a.sn-i.on{background:var(--acc-tint);color:var(--acc-text)}
+.bx a.sn-i.dis{color:var(--t4)}
+.sn-n{display:block;font-family:var(--mono);font-weight:400;font-size:11px;line-height:1.4;color:var(--t4);margin-top:2px}
+
+/* activity drawer (ActivityDrawer.dc.html) */
+.ad{flex:none;background:var(--surface);border-top:1px solid var(--line)}
+.ad-b{appearance:none;width:100%;border:0;background:transparent;color:var(--t3);font:inherit;font-size:12px;display:flex;align-items:center;gap:12px;height:36px;padding:0 16px;cursor:pointer;text-align:left}
+.ad-b:hover{background:var(--inset)}
+.ad-last{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ad-l{padding:4px 16px 14px;max-height:168px;overflow-y:auto;border-top:1px solid var(--line)}

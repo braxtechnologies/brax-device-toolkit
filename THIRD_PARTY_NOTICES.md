@@ -14,6 +14,18 @@ redistribute them.
 
 Brax branding identifies this project; MIT does not grant trademark rights.
 
+The app's web interface (`brax_snwriter/app/web`) bundles these files unmodified,
+except where noted:
+- Preact 10.24.3 and preact/hooks (MIT): `web/vendor/preact.mjs`, `web/vendor/hooks.mjs`.
+  The hooks import of `preact` is rewritten to `./preact.mjs`, source-map comments are
+  removed, and a version comment is added. Licence: `licenses/preact.txt`.
+- htm 3.1.1 (Apache-2.0): `web/vendor/htm.mjs`, with a version comment added.
+  Licence: `licenses/htm.txt`.
+- Inter Tight 3.004 SemiBold (SIL OFL 1.1): `web/styles/fonts/InterTight-SemiBold.woff2`.
+  Licence: `licenses/inter-tight-OFL.txt`.
+- JetBrains Mono 2.304 Regular (SIL OFL 1.1): `web/styles/fonts/JetBrainsMono-Regular.woff2`.
+  Licence: `licenses/jetbrains-mono-OFL.txt`.
+
 Fallback notices (some Windows wheels omit them):
 - pyserial 3.5: https://github.com/pyserial/pyserial/blob/v3.5/LICENSE.txt
 - Tcl: https://github.com/tcltk/tcl/blob/core-8-6-14/license.terms

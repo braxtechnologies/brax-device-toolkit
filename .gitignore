@@ -18,5 +18,6 @@ settings.json
 records/
 firmware/
 vendor/
+!brax_snwriter/app/web/vendor/
 outputs/
 build-output.txt
