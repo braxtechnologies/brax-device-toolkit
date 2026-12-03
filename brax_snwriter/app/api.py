@@ -88,7 +88,12 @@ class Api:
         return bool(_need(self._services.jobs, 'Jobs').cancel(job_id))
 
     def clear_recovery(self, note):
-        _need(self._services.jobs, 'Jobs').clear_recovery(note)
+        from brax_snwriter.app.jobs import JobBusy
+        jobs = _need(self._services.jobs, 'Jobs')
+        try:
+            jobs.clear_recovery(note)
+        except JobBusy as exc:
+            raise ApiError('busy', str(exc)) from exc
 
     def identity_review(self, values):
         return _need(self._services.identity, 'Identity').review(values)

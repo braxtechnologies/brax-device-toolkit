@@ -108,6 +108,8 @@ class JobRunner:
 
     def clear_recovery(self, note: str) -> None:
         with self._lock:
+            if self._job and self._job['state'] == 'running':
+                raise JobBusy('Cannot clear recovery while a job is running')
             self._marker.unlink(missing_ok=True)
             self._activity(None, f'Recovery cleared: {note}' if note else 'Recovery cleared', 'warn')
 
@@ -118,25 +120,31 @@ class JobRunner:
         keep_marker = False
         try:
             result = fn(ctx) or {}
-            if ctx.cancelled:
-                state = 'cancelled'
         except JobCancelled:
             state, keep_marker = 'cancelled', mutating
         except Exception as exc:  # noqa: BLE001 - any failure of a job must reach the UI
             state, error, keep_marker = 'failed', str(exc), mutating
         with self._lock:
             extra = {}
-            if mutating:
-                if keep_marker:
+            note = ''
+            try:
+                if mutating:
+                    if keep_marker:
+                        extra['recovery_required'] = True
+                        self._write_marker(job_id, kind, ctx)  # refresh record_dir if the job set it
+                    else:
+                        self._marker.unlink(missing_ok=True)
+            except OSError as exc:
+                # Never leave the runner stuck: if the marker could not be removed the lock stays.
+                if not keep_marker:
                     extra['recovery_required'] = True
-                    self._write_marker(job_id, kind, ctx)  # refresh record_dir if the job set it
-                else:
-                    self._marker.unlink(missing_ok=True)
-            self._job.update(state=state, result=result, error=error, **extra)
-            msg = {'done': f'Finished {kind}', 'cancelled': f'Cancelled {kind}'}.get(state) \
-                or f'Failed {kind}: {error}'
-            self._publish(msg, state)
-            self._cancel.pop(job_id, None)
+                    note = f' (recovery marker could not be removed: {exc})'
+            finally:
+                self._job.update(state=state, result=result, error=error, **extra)
+                msg = {'done': f'Finished {kind}', 'cancelled': f'Cancelled {kind}'}.get(state) \
+                    or f'Failed {kind}: {error}'
+                self._publish(msg + note, state)
+                self._cancel.pop(job_id, None)
 
     # --- events -----------------------------------------------------------------------------
 

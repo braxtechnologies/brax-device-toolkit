@@ -3,10 +3,11 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from brax_snwriter.app.api import ApiError
 from brax_snwriter.app.bus import EventBus
-from brax_snwriter.app.jobs import JobBusy, JobRunner
+from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
 from brax_snwriter.session import IndeterminateWrite
 
 
@@ -87,12 +88,52 @@ class JobRunnerTests(unittest.TestCase):
             started.set()
             while not ctx.cancelled:
                 threading.Event().wait(0.005)
-            return {}
+            raise JobCancelled()
         job_id = self.runner.start('read', fn, mutating=False)
         started.wait(5)
         self.assertTrue(self.runner.cancel(job_id))
         self.assertEqual(wait_finished(self.runner)['state'], 'cancelled')
         self.assertFalse(self.runner.cancel(job_id))
+
+    def test_clear_recovery_refused_while_job_running(self):
+        self.runner.start('write', lambda ctx: 1 / 0, mutating=True)
+        wait_finished(self.runner)
+        gate = threading.Event()
+        self.runner.start('read', lambda ctx: gate.wait(5) and {}, mutating=False)
+        with self.assertRaises(JobBusy):
+            self.runner.clear_recovery('x')
+        self.assertTrue(self.marker.exists())
+        gate.set()
+        wait_finished(self.runner)
+
+    def test_marker_unlink_failure_still_publishes_final_state(self):
+        with mock.patch.object(Path, 'unlink', side_effect=PermissionError('locked')):
+            self.runner.start('write', lambda ctx: {}, mutating=True)
+            job = wait_finished(self.runner)
+        self.assertEqual(job['state'], 'done')
+        self.assertTrue(job['recovery_required'])
+        self.assertTrue(self.marker.exists())
+
+    def test_late_cancel_does_not_hide_completed_write(self):
+        def fn(ctx):
+            self.runner.cancel(job_id_box[0])
+            return {'written': True}
+        job_id_box = [None]
+        started = threading.Event()
+        job_id_box[0] = self.runner.start('write', lambda ctx: started.wait(5) and fn(ctx), mutating=True)
+        started.set()
+        job = wait_finished(self.runner)
+        self.assertEqual(job['state'], 'done')
+        self.assertFalse(self.marker.exists())
+
+    def test_job_cancelled_exception_keeps_marker(self):
+        def fn(ctx):
+            raise JobCancelled()
+        self.runner.start('write', fn, mutating=True)
+        job = wait_finished(self.runner)
+        self.assertEqual(job['state'], 'cancelled')
+        self.assertTrue(job['recovery_required'])
+        self.assertTrue(self.marker.exists())
 
     def test_step_and_progress_events(self):
         def fn(ctx):
