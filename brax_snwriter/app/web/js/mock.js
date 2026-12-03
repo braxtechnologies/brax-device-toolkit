@@ -1,6 +1,7 @@
-// Built-in stand-in for the Python Api, used when the page runs without pywebview.
-// It mirrors the Api method names and the DeviceSnapshot field names. Like BX_MOCK in
-// app/mock.py, ?mock=none|chip|unauthorized|baseos|recovery in the page URL picks the state.
+// Built-in stand-in for the Python Api, used only when the page URL asks for it with ?mock
+// (a preview in a plain browser; the app shows a "Preview" banner). It mirrors the Api method
+// names and the DeviceSnapshot field names. Like BX_MOCK in app/mock.py,
+// ?mock=normal|none|chip|unauthorized|baseos|recovery picks the state (normal by default).
 
 const MOCK_DEVICE = {
   serial: 'BX3TEST000000001',
@@ -49,7 +50,7 @@ export function createMockApi(emit) {
   const devices = SCENARIOS[name];
   const state = {
     app: { version: '0.1.0', platform: 'Preview without Python', theme: 'light', first_run_done: true, adb: '',
-      data_dir: '~/BraxDeviceToolkit' },
+      data_dir: '~/BraxDeviceToolkit', simulated: true },
     device: devices[0] || null,
     devices,
     adb_error: null,

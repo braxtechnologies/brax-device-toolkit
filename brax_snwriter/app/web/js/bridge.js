@@ -1,9 +1,14 @@
 // JS side of the Python bridge.
-// Calls go to window.pywebview.api once pywebview says it is ready. When there is no
-// pywebview (a plain browser) or its API has no methods yet, the built-in mock answers.
+// Calls go to window.pywebview.api once pywebview says it is ready. The built-in mock answers
+// only when the page URL asks for it (?mock or ?mock=<scenario>, for a plain-browser preview);
+// the real app never falls back to it. If pywebview never arrives, the backend is 'missing'
+// and the app shows an error instead of simulated phones.
 import { createMockApi } from './mock.js';
 
-const READY_TIMEOUT_MS = 1500;
+// pywebview can take a while on a slow PC (Qt or WebView2 start-up); wait long before giving up.
+const READY_TIMEOUT_MS = 30000;
+const POLL_MS = 250;
+const MOCK_REQUESTED = new URLSearchParams(window.location.search).has('mock');
 const listeners = new Map();
 
 function dispatch(event) {
@@ -30,18 +35,29 @@ function hasPythonApi() {
 }
 
 const backend = new Promise((resolve) => {
+  if (MOCK_REQUESTED) {
+    resolve({ kind: 'mock', api: createMockApi(dispatch) });
+    return;
+  }
   let settled = false;
-  const pick = () => {
-    if (settled) return;
+  let poll = null;
+  const settle = (value) => {
     settled = true;
-    resolve(hasPythonApi()
-      ? { kind: 'pywebview', api: window.pywebview.api }
-      : { kind: 'mock', api: createMockApi(dispatch) });
+    clearInterval(poll);
+    resolve(value);
+  };
+  const pick = () => {
+    if (!settled && hasPythonApi()) settle({ kind: 'pywebview', api: window.pywebview.api });
   };
   if (hasPythonApi()) return pick();
-  window.addEventListener('pywebviewready', pick, { once: true });
-  // pywebview injects itself after the page loads; if the ready event was missed, pick() decides from whatever is there.
-  setTimeout(pick, READY_TIMEOUT_MS);
+  window.addEventListener('pywebviewready', () => {
+    // Arriving after the wait gave up: start again, now with the Python side.
+    if (settled) window.location.reload();
+    else pick();
+  });
+  // pywebview injects itself after the page loads; if the ready event was missed, the poll finds it.
+  poll = setInterval(pick, POLL_MS);
+  setTimeout(() => { if (!settled) settle({ kind: 'missing', api: null }); }, READY_TIMEOUT_MS);
 });
 
 // pywebview rejects with {name, message, stack}; Python's ApiError puts its code in the
@@ -64,6 +80,9 @@ export const bridge = {
   /** Calls a Python Api method. Rejects with {code, message}. */
   async call(method, ...args) {
     const { api } = await backend;
+    if (!api) {
+      throw { code: 'no_backend', message: 'The app could not reach its Python side, so no phone can be used.' };
+    }
     if (typeof api[method] !== 'function') {
       throw { code: 'no_method', message: `The app has no "${method}" call` };
     }
@@ -81,7 +100,7 @@ export const bridge = {
     return () => listeners.get(type).delete(fn);
   },
 
-  /** Resolves to 'pywebview' or 'mock'. */
+  /** Resolves to 'pywebview', 'mock' (asked for with ?mock) or 'missing' (pywebview never arrived). */
   async kind() {
     return (await backend).kind;
   },

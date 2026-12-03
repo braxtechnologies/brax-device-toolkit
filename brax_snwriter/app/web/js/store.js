@@ -7,8 +7,10 @@ const ACTIVITY_LIMIT = 500;
 
 let state = {
   // first_run_done, adb and data_dir come from settings.json and the data root.
-  app: { version: '', platform: '', theme: 'light', first_run_done: true, adb: '', data_dir: '' },
+  app: { version: '', platform: '', theme: 'light', first_run_done: true, adb: '', data_dir: '', simulated: false },
   loaded: false,
+  // 'pywebview', 'mock' (preview asked for with ?mock) or 'missing' (no Python side); null until known.
+  backend: null,
   device: null,
   devices: [],
   // Why ADB could not list phones (not found or failed), or null.
@@ -111,6 +113,12 @@ export async function refreshState() {
 
 /** Loads the initial state and the activity so far. */
 export async function loadState() {
+  const backend = await bridge.kind();
+  setState({ backend });
+  if (backend === 'missing') {
+    setState({ loaded: true });
+    return;
+  }
   await refreshState();
   setState({ loaded: true });
   try {

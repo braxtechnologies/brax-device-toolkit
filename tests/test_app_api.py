@@ -50,6 +50,8 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(set(state), {'app', 'device', 'devices', 'adb_error', 'job', 'recovery', 'pending_verify'})
         self.assertEqual(state['device']['serial'], 'BX3TEST000000001')
         self.assertEqual(state['app']['theme'], 'light')
+        self.assertTrue(state['app']['simulated'])  # --mock: the UI shows the preview banner
+        self.assertFalse(Api(Services(), self.bus, self.root).get_state()['app']['simulated'])
 
     def test_get_state_without_services(self):
         state = Api(Services(), self.bus, self.root).get_state()

@@ -338,4 +338,5 @@ def build_services(bus, data_root, step_seconds=STEP_SECONDS, scenario=None):
     registry.update(identity_jobs.job_kinds(identity, monitor))
     identity_jobs.announce_pending(identity, bus)
     jobs = MockJobRunner(bus, data_root, MOCK_RECOVERY) if scenario == 'recovery' else JobRunner(bus, data_root)
-    return Services(monitor=monitor, jobs=jobs, identity=identity, records=records, registry=registry)
+    return Services(monitor=monitor, jobs=jobs, identity=identity, records=records, registry=registry,
+                    simulated=True)

@@ -41,6 +41,25 @@ const STATE_SCREENS = {
   recovery: Recovery,
 };
 
+function PreviewBanner() {
+  return html`<div class="preview-banner" role="status">Preview — no phone connection. Everything here is simulated.</div>`;
+}
+
+function NoBackend({ dark }) {
+  return html`
+    <div class=${`bx app ${dark ? 'dark' : ''}`}>
+      <main class="main narrow">
+        <div class="col tight">
+          <span class="eyebrow">— Brax Device Toolkit</span>
+          <h1 class="h1">The app could not start properly.</h1>
+          <p class="lede">The window opened, but its connection to the toolkit did not. No phone can be used.
+            Close the window and start the toolkit again. If this keeps happening, start it from a terminal
+            and keep the output for support.</p>
+        </div>
+      </main>
+    </div>`;
+}
+
 function App() {
   const s = useStore();
   const [firstRunStep, setFirstRunStep] = useState('welcome');
@@ -56,14 +75,20 @@ function App() {
 
   useEffect(() => { loadState(); }, []);
 
+  if (s.backend === 'missing') return html`<${NoBackend} dark=${dark} />`;
+  // The built-in JS mock (?mock) or the Python mock services (--mock): nothing reaches a phone.
+  const banner = s.backend === 'mock' || s.app.simulated ? html`<${PreviewBanner} />` : null;
+
   if (firstRun && firstRunStep === 'welcome') {
     return html`
       <div class=${`bx app ${dark ? 'dark' : ''}`}>
+        ${banner}
         <${Welcome} onNext=${() => setFirstRunStep('connect')} onSkip=${() => leaveFirstRun(DEFAULT_ROUTE)} />
       </div>`;
   }
   return html`
     <div class=${`bx app ${dark ? 'dark' : ''}`}>
+      ${banner}
       <${TopBar} app=${s.app} device=${s.device} devices=${s.devices}
         onToggleTheme=${() => setTheme(dark ? 'light' : 'dark')} onSelectDevice=${selectDevice} />
       <div class="body">

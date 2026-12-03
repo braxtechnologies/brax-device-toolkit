@@ -36,6 +36,7 @@ class Services:
     records: Optional[Any] = None
     # kind -> (fn(JobContext, params) -> dict, mutating)
     registry: Dict[str, Tuple[Callable, bool]] = field(default_factory=dict)
+    simulated: bool = False  # mock services (--mock): no phone connection
 
 
 def _need(service, name):
@@ -58,7 +59,8 @@ class Api:
         return {
             'app': {'version': __version__, 'platform': platform.system() or sys.platform,
                     'theme': values['theme'], 'first_run_done': values['first_run_done'],
-                    'adb': values['adb'], 'data_dir': str(self._root)},
+                    'adb': values['adb'], 'data_dir': str(self._root),
+                    'simulated': bool(self._services.simulated)},
             'device': device,
             'devices': devices,
             'adb_error': monitor.adb_error() if monitor and hasattr(monitor, 'adb_error') else None,

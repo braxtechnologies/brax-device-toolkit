@@ -3,6 +3,9 @@ html,body{margin:0;height:100%}
 #root{height:100%}
 .app{height:100%}
 
+/* persistent banner while the built-in mock answers (?mock preview, no phone connection) */
+.preview-banner{flex:none;padding:6px 16px;background:var(--warn-bg);color:var(--t1);font-family:var(--display);font-weight:600;font-size:12px;letter-spacing:.02em;border-bottom:1px solid var(--line)}
+
 /* header and device panel (TopBar.dc.html) */
 .tb{position:relative;flex:none}
 .tb-h{display:flex;align-items:center;gap:14px;height:44px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--line)}
