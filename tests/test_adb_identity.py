@@ -94,6 +94,31 @@ class ReadIdentityTests(unittest.TestCase):
             runner = fake_runner({'settings get secure bluetooth_address': value})
             self.assertIsNone(adb_identity.read_identity('adb', SERIAL, runner=runner)['bt_mac'])
 
+    def test_creationflags_passed(self):
+        from brax_snwriter.platform_support import NO_WINDOW
+        runner = fake_runner()
+        adb_identity.read_identity('adb', SERIAL, runner=runner)
+        self.assertTrue(all(kw.get('creationflags') == NO_WINDOW for _, kw in runner.calls))
+
+    def test_exception_parcel_raises_value_error(self):
+        exc = "Result: Parcel(\n  0x00000000: fffffffe 00000003 00650073 00000063 '........s.e.c.')\n"
+        runner = fake_runner({'service call iphonesubinfo 4 i32 0 s16 com.android.shell': exc})
+        with self.assertRaises(ValueError):
+            adb_identity.read_identity('adb', SERIAL, runner=runner)
+
+    def test_timeout_becomes_value_error(self):
+        def run(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, 10)
+        with self.assertRaisesRegex(ValueError, 'did not answer in time'):
+            adb_identity.read_identity('adb', SERIAL, runner=run)
+
+    def test_missing_adb_becomes_value_error(self):
+        for exc in (FileNotFoundError('adb'), PermissionError('adb')):
+            def run(argv, **kwargs):
+                raise exc
+            with self.assertRaisesRegex(ValueError, 'ADB not found'):
+                adb_identity.read_identity('adb', SERIAL, runner=run)
+
     def test_read_identity_refuses_unknown_fingerprint(self):
         runner = fake_runner({'getprop ro.build.fingerprint': 'Other/x/y:1/2/3:user/release-keys\n'})
         with self.assertRaises(ValueError):

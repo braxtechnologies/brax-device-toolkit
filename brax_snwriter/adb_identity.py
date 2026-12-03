@@ -55,8 +55,13 @@ def parse_parcel_string(text):
 
 
 def _run(runner, adb, serial, *args):
-    done = runner([adb, '-s', serial, 'shell', *args], capture_output=True, text=True,
-                  timeout=TIMEOUT, creationflags=NO_WINDOW)
+    try:
+        done = runner([adb, '-s', serial, 'shell', *args], capture_output=True, text=True,
+                      timeout=TIMEOUT, creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise ValueError('ADB did not answer in time') from None
+    except OSError:
+        raise ValueError('ADB not found') from None
     if done.returncode != 0:
         raise ValueError('adb command failed: ' + ' '.join(args))
     return done.stdout

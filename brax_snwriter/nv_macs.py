@@ -3,6 +3,7 @@ from . import ext4_read
 
 WIFI_PATH = '/APCFG/APRDEB/WIFI'
 BT_PATH = '/APCFG/APRDEB/BT_Addr'
+MAX_FILE = 1 << 20
 
 
 def _mac(raw):
@@ -13,7 +14,7 @@ def _mac(raw):
 
 def _read(image, path):
     try:
-        return ext4_read.read_file(image, path)
+        return ext4_read.read_file(image, path, max_size=MAX_FILE)
     except FileNotFoundError:
         return b''
 

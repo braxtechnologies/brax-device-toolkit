@@ -24,6 +24,8 @@ MAX_DEPTH = 5
 class _Image:
     def __init__(self, fh):
         self.fh = fh
+        fh.seek(0, 2)
+        self.image_size = fh.tell()
         fh.seek(1024)
         sb = fh.read(1024)
         if len(sb) < 1024 or struct.unpack_from('<H', sb, 0x38)[0] != MAGIC:
@@ -76,32 +78,42 @@ class _Image:
             size |= struct.unpack_from('<I', raw, 0x6C)[0] << 32
         return mode, size, flags, raw[0x28:0x28 + 60]
 
-    def _extents(self, node, depth_left):
-        magic, entries, _max, depth = struct.unpack_from('<HHHH', node, 0)
+    def _extents(self, node, depth_left, state):
+        if len(node) < 12:
+            raise ValueError('Corrupt ext4 extent tree')
+        magic, entries, maximum, depth = struct.unpack_from('<HHHH', node, 0)
         if magic != EXTENT_MAGIC or depth > depth_left:
             raise ValueError('Corrupt ext4 extent tree')
+        if entries > maximum or 12 + 12 * entries > len(node):
+            raise ValueError('Corrupt ext4 extent tree')
+        state['visited'] += entries
+        if state['visited'] > state['limit']:
+            raise ValueError('ext4 extent tree has too many entries')
         for i in range(entries):
             off = 12 + 12 * i
-            if off + 12 > len(node):
-                raise ValueError('Corrupt ext4 extent tree')
             if depth == 0:
                 lblock, length, hi, lo = struct.unpack_from('<IHHI', node, off)
                 yield lblock, length, (hi << 32) | lo
             else:
                 _lblock, lo, hi = struct.unpack_from('<IIH', node, off)
-                yield from self._extents(self.read_block((hi << 32) | lo), depth - 1)
+                child = (hi << 32) | lo
+                if child in state['seen']:
+                    raise ValueError('ext4 extent tree loops back on itself')
+                state['seen'].add(child)
+                yield from self._extents(self.read_block(child), depth - 1, state)
 
-    def read_data(self, mode, size, flags, i_block):
+    def read_data(self, mode, size, flags, i_block, max_size=None):
         if flags & INODE_INLINE_DATA:
             raise ValueError('ext4 inline data is not supported')
         if flags & INODE_ENCRYPT:
             raise ValueError('Encrypted ext4 files are not supported')
         if not flags & INODE_EXTENTS:
             raise ValueError('Block-mapped ext4 files are not supported')
-        if size > MAX_FILE:
-            raise ValueError('ext4 file is implausibly large')
+        if size > MAX_FILE or size > self.image_size or (max_size is not None and size > max_size):
+            raise ValueError('ext4 file is larger than allowed')
         out = bytearray(size)
-        for lblock, length, start in self._extents(i_block, MAX_DEPTH):
+        state = {'visited': 0, 'seen': set(), 'limit': size // self.block + 16}
+        for lblock, length, start in self._extents(i_block, MAX_DEPTH, state):
             if length > 32768:      # uninitialised extent reads as zeros
                 continue
             offset = lblock * self.block
@@ -123,7 +135,7 @@ class _Image:
         pos = 0
         while pos + 8 <= len(data):
             ino, rec_len, name_len = struct.unpack_from('<IHB', data, pos)
-            if rec_len < 8 or pos + rec_len > len(data):
+            if rec_len < 8 or pos + rec_len > len(data) or name_len > rec_len - 8:
                 raise ValueError('Corrupt ext4 directory')
             if ino and data[pos + 8:pos + 8 + name_len] == name:
                 return ino
@@ -131,7 +143,7 @@ class _Image:
         raise FileNotFoundError(name.decode('utf-8', 'replace'))
 
 
-def read_file(image_path, path):
+def read_file(image_path, path, max_size=None):
     """Contents of a regular file inside an ext4 image, which is only ever opened for reading."""
     parts = [p for p in str(path).split('/') if p]
     if not parts:
@@ -145,6 +157,6 @@ def read_file(image_path, path):
             mode, size, flags, i_block = img.inode(ino)
             if mode & S_IFMT != S_IFREG:
                 raise FileNotFoundError(path)
-            return img.read_data(mode, size, flags, i_block)
+            return img.read_data(mode, size, flags, i_block, max_size)
         except FileNotFoundError:
             raise FileNotFoundError(path) from None
