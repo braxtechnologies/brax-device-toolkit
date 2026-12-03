@@ -3,10 +3,12 @@
 These wrap the engine's verified transitions (device_connection) and only report through the
 job context; they never write a record.
 """
+import threading
 from contextlib import contextmanager
 
 from brax_snwriter import platform_support, profiles
 from brax_snwriter.app.jobs import JobCancelled, NothingWritten
+from brax_snwriter.app.services import restart
 from brax_snwriter.device_connection import boot_meta, boot_meta_from_preloader, return_normal
 from brax_snwriter.discovery import check_connection
 from brax_snwriter.platform_support import usb_device_location
@@ -101,8 +103,14 @@ def nothing_written_on_error():
         raise nothing_written(exc) from exc
 
 
-def enter_meta(ctx, device, profile, adb, operation='imei'):
-    """Boots the phone into META and verifies its identity. Returns {'port', 'usb_location'}."""
+def enter_meta(ctx, device, profile, adb, operation='imei', *, restarter=None):
+    """Boots the phone into META and verifies its identity. Returns {'port', 'usb_location'}.
+
+    Without ADB in the profile (Ubuntu Touch) the phone enters META only while it starts. If it is
+    reachable over ADB anyway (developer mode), it is restarted automatically once its screen is
+    unlocked (services/restart); otherwise, or if that restart is not confirmed, the user is asked to
+    restart it by hand. A cancel while waiting for the unlock raises JobCancelled before any restart.
+    """
     serial = device['serial']
     report = _reporter(ctx)
     if profile.adb:
@@ -117,14 +125,82 @@ def enter_meta(ctx, device, profile, adb, operation='imei'):
         location = usb_device_location(device.get('usb_location'))
         if not location:
             raise ValueError('The USB port of this phone is not known. Unplug it, plug it in again and retry.')
-        ctx.log({'msg': f'Restart the phone now. {profile.label} enters service mode only while it starts.',
-                 'level': 'warn'})
-        ctx.awaiting_restart(True)  # the screens show the restart hint and countdown from this flag
-        try:
-            result = boot_meta_from_preloader(serial, location, report=report, profile=profile)
-        finally:
-            ctx.awaiting_restart(False)
+        restarter = restarter or restart.AutoRestart()
+        if restarter.ready(ctx, device, adb, unlock_timeout=restart.UNLOCK_TIMEOUT):
+            result = _boot_with_auto_restart(ctx, device, profile, adb, location, report, restarter)
+        else:
+            if ctx.cancelled:
+                raise JobCancelled()
+            ctx.log({'msg': _manual_restart_text(profile), 'level': 'warn'})
+            ctx.awaiting_restart(True)  # the screens show the restart hint and countdown from this flag
+            try:
+                result = boot_meta_from_preloader(serial, location, report=report, profile=profile)
+            finally:
+                ctx.awaiting_restart(False)
     return {'port': result['port'], 'usb_location': usb_device_location(result['usb_location'])}
+
+
+def _manual_restart_text(profile):
+    return f'Restart the phone now. {profile.label} enters service mode only while it starts.'
+
+
+def _boot_with_auto_restart(ctx, device, profile, adb, location, report, restarter):
+    """Watches for the preloader and, once the watch has started, restarts the phone from a helper thread.
+
+    The restart goes only to the selected serial and never after a cancel or once the preloader was seen
+    or the watch ended. If it is not confirmed, the manual prompt is raised while the watch goes on.
+    """
+    serial = device['serial']
+    lock = threading.Lock()
+    stop = threading.Event()
+    state = {'seen': False, 'waiting': False}
+    helpers = []
+
+    def may_reboot():
+        with lock:
+            return not (ctx.cancelled or stop.is_set() or state['seen'])
+
+    def gone():
+        with lock:
+            if state['seen']:
+                return True
+        return restarter.adb_gone(adb, serial)
+
+    def restart_phone():
+        if restarter.auto_restart(ctx, device, adb, gone=gone, unlock_timeout=restart.RELOCK_TIMEOUT,
+                                  confirm_timeout=restart.CONFIRM_TIMEOUT, may_reboot=may_reboot, stop=stop):
+            return
+        with lock:
+            if ctx.cancelled or stop.is_set() or state['seen']:
+                return
+            state['waiting'] = True
+            ctx.log({'msg': _manual_restart_text(profile), 'level': 'warn'})
+            ctx.awaiting_restart(True)
+
+    def watched(event):
+        if event.get('state') == 'waiting_for_restart':
+            if not helpers:  # the watch has started: now the restart can be sent
+                thread = threading.Thread(target=restart_phone, name='meta-auto-restart', daemon=True)
+                helpers.append(thread)
+                thread.start()
+        else:
+            with lock:  # the preloader (or META) answered: never prompt or restart from here on
+                state['seen'] = True
+                if state['waiting']:
+                    state['waiting'] = False
+                    ctx.awaiting_restart(False)
+        report(event)
+
+    try:
+        return boot_meta_from_preloader(serial, location, report=watched, profile=profile)
+    finally:
+        stop.set()
+        for thread in helpers:
+            thread.join(timeout=restart.ADB_TIMEOUT + 2)
+        with lock:
+            if state['waiting']:
+                state['waiting'] = False
+                ctx.awaiting_restart(False)
 
 
 def leave_meta(ctx, port, device, profile, adb, expected_after=None):

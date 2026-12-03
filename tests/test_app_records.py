@@ -7,7 +7,7 @@ from unittest import mock
 
 from brax_snwriter import platform_support, profiles
 from brax_snwriter.advanced_records import save_snapshot
-from brax_snwriter.app.jobs import NothingWritten
+from brax_snwriter.app.jobs import JobCancelled, NothingWritten
 from brax_snwriter.app.services import meta
 from brax_snwriter.app.services import records as records_module
 from brax_snwriter.app.services.records import RecordsService
@@ -448,6 +448,18 @@ class RestoreTests(RecordsTestBase):
         with self.assertRaisesRegex(NothingWritten, 'META endpoint. Nothing was written'):
             self.service.restore(FakeCtx(), plan, False)
         self.assertEqual(fakes.writes, [])
+
+    def test_cancel_while_waiting_for_the_unlock_ends_as_cancelled_without_a_write(self):
+        # enter_meta raises JobCancelled when the job is cancelled while the phone waits for its unlock;
+        # nothing was written, so the restore reports a cancel (no recovery lock) as before a write.
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        fakes = EngineFakes(self, [])
+        fakes.mocks['enter_meta'].side_effect = JobCancelled()
+        result = self.service.restore(FakeCtx(), plan, False)
+        self.assertEqual(result, {'cancelled': True, 'restored': [], 'written': False})
+        self.assertEqual(fakes.writes, [])
+        fakes.mocks['leave_meta'].assert_not_called()
 
     def test_restore_result_lists_no_blank_initialisation(self):
         record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
