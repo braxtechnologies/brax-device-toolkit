@@ -37,7 +37,7 @@ class AppApiTests(unittest.TestCase):
 
     def test_get_state_shape(self):
         state = self.api.get_state()
-        self.assertEqual(set(state), {'app', 'device', 'devices', 'job', 'recovery'})
+        self.assertEqual(set(state), {'app', 'device', 'devices', 'adb_error', 'job', 'recovery'})
         self.assertEqual(state['device']['serial'], 'BX3TEST000000001')
         self.assertEqual(state['app']['theme'], 'light')
 

@@ -52,6 +52,7 @@ export function createMockApi(emit) {
       data_dir: '~/BraxDeviceToolkit' },
     device: devices[0] || null,
     devices,
+    adb_error: null,
     job: null,
     recovery: name === 'recovery' ? MOCK_RECOVERY : null,
   };

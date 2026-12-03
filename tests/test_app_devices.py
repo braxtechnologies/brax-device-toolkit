@@ -71,6 +71,20 @@ class ClassifyTests(unittest.TestCase):
     def test_classify_unknown_fingerprint_unsupported(self):
         self.assertEqual(classify({'ro.build.fingerprint': 'x/y/z'}),
                          ('unknown', '', False, 'This OS build is not recognised'))
+        # Looks like iodéOS (display id or a fingerprint of another build), but no profile matches.
+        loose = {'ro.build.fingerprint': 'x/y/z', 'ro.build.display.id': 'iode-7.10-20261201'}
+        self.assertEqual(classify(loose), ('iodeos', 'iodéOS 7.10', False, 'This iodéOS build is not recognised'))
+        other = {'ro.build.fingerprint': 'BraX/lineage_brax3/brax3:16/BP4A.260101.001/140:user/release-keys'}
+        self.assertEqual(classify(other)[2:], (False, 'This iodéOS build is not recognised'))
+
+    def test_unrecognised_iodeos_build_has_no_profile(self):
+        serial = IODE['props']['ro.serialno']
+        props = {**IODE['props'], 'ro.build.fingerprint': 'BraX/lineage_brax3/brax3:16/BP4A.260101.001/140:user/release-keys'}
+        mon, _ = monitor(fake_runner(IODE['adb_devices'], {serial: props}))
+        (snap,) = mon.snapshot()
+        self.assertEqual((snap.os_family, snap.profile, snap.supported), ('iodeos', None, False))
+        mon, _ = monitor(fake_runner(IODE['adb_devices'], {serial: IODE['props']}))
+        self.assertEqual(mon.snapshot()[0].profile, 'iodeos')
 
 
 class MonitorTests(unittest.TestCase):
@@ -109,7 +123,37 @@ class MonitorTests(unittest.TestCase):
         mon, bus = monitor(adb=None)
         self.assertEqual(mon.snapshot(), [])
         self.assertIsNone(mon.selected())
-        self.assertEqual(bus.events, [])
+        self.assertIn('not found', mon.adb_error())
+        mon.snapshot()
+        self.assertEqual([e['level'] for e in bus.events if e['type'] == 'activity'], ['warn'])
+
+    def test_adb_devices_failure_is_reported_once_per_change(self):
+        state = {'fail': 'cannot connect to daemon'}
+
+        def run(args, **kwargs):
+            if state['fail']:
+                return subprocess.CompletedProcess(args, 1, '', state['fail'])
+            return subprocess.CompletedProcess(args, 0, 'List of devices attached\n', '')
+        mon, bus = monitor(run)
+        self.assertIsNone(mon.adb_error())
+        for _ in range(3):
+            self.assertEqual(mon.snapshot(), [])
+        activity = [e for e in bus.events if e['type'] == 'activity']
+        self.assertEqual(len(activity), 1)
+        self.assertEqual(activity[0]['level'], 'warn')
+        self.assertIn('cannot connect to daemon', activity[0]['msg'])
+        self.assertIn('cannot connect to daemon', mon.adb_error())
+        devices_events = [e for e in bus.events if e['type'] == 'devices']
+        self.assertIn('cannot connect to daemon', devices_events[-1]['adb_error'])
+        state['fail'] = 'protocol fault'
+        mon.snapshot()
+        mon.snapshot()
+        self.assertEqual(len([e for e in bus.events if e['type'] == 'activity']), 2)
+        state['fail'] = None
+        mon.snapshot()
+        self.assertIsNone(mon.adb_error())
+        self.assertIsNone([e for e in bus.events if e['type'] == 'devices'][-1]['adb_error'])
+        self.assertEqual([e['level'] for e in bus.events if e['type'] == 'activity'][-1], 'ok')
 
     def test_two_devices_listed_and_selection_kept(self):
         listing = 'List of devices attached\nAAA\tdevice\nBBB\tdevice\n'
@@ -209,6 +253,7 @@ class DedupeAndApiTests(unittest.TestCase):
         api = Api(Services(monitor=mon), bus, tempfile.mkdtemp())
         self.assertEqual(api.get_state()['device'], asdict(mon.selected()))
         self.assertEqual(len(api.get_state()['devices']), 2)
+        self.assertIsNone(api.get_state()['adb_error'])
         api.select_device('BBB')
         self.assertEqual(api.get_state()['device']['serial'], 'BBB')
         with self.assertRaises(ApiError) as ctx:

@@ -11,6 +11,8 @@ let state = {
   loaded: false,
   device: null,
   devices: [],
+  // Why ADB could not list phones (not found or failed), or null.
+  adb_error: null,
   job: null,
   recovery: null,
   activity: [],
@@ -75,7 +77,7 @@ function appendActivity(entries) {
 bridge.on('devices', (event) => {
   const devices = event.devices || [];
   const device = devices.find((d) => d.serial === event.selected) || devices[0] || null;
-  setState({ devices, device });
+  setState({ devices, device, adb_error: event.adb_error || null });
 });
 bridge.on('job', (event) => {
   setState({ job: event });
@@ -92,6 +94,7 @@ export async function refreshState() {
       app: { ...state.app, ...snapshot.app },
       device: snapshot.device,
       devices: snapshot.devices || [],
+      adb_error: snapshot.adb_error || null,
       job: snapshot.job,
       recovery: snapshot.recovery,
     });

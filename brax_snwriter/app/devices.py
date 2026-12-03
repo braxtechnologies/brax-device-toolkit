@@ -63,15 +63,19 @@ def classify(props):
         match = _IODE_DISPLAY.search(display)
         version = match.group(1) if match else None
     if _IODE_FINGERPRINT.fullmatch(fingerprint) or 'iode' in display.lower():
-        return 'iodeos', f'iodéOS {version}' if version else 'iodéOS', True, None
+        label = f'iodéOS {version}' if version else 'iodéOS'
+        # Supported only when the build matches the iodéOS firmware profile (fail closed).
+        if profiles.IODEOS.matches(fingerprint):
+            return 'iodeos', label, True, None
+        return 'iodeos', label, False, 'This iodéOS build is not recognised'
     return 'unknown', '', False, 'This OS build is not recognised'
 
 
-def _profile_name(os_family, fingerprint):
+def _profile_name(fingerprint):
     try:
         return profiles.by_fingerprint(fingerprint).name
     except ValueError:
-        return 'iodeos' if os_family == 'iodeos' else None
+        return None
 
 
 def _parse_props(output):
@@ -102,6 +106,7 @@ class DeviceMonitor:
         self._lock = threading.Lock()
         self._devices = []
         self._selected = None
+        self._adb_error = None  # why ADB could not list phones, or None
         self._paused = threading.Event()
         self._stop = threading.Event()
         self._thread = None
@@ -144,6 +149,11 @@ class DeviceMonitor:
         with self._lock:
             return self._pick()
 
+    def adb_error(self):
+        """Why the last poll could not list phones through ADB (not found, or failed), or None."""
+        with self._lock:
+            return self._adb_error
+
     def _pick(self):
         for device in self._devices:
             if self._key(device) == self._selected:
@@ -165,33 +175,40 @@ class DeviceMonitor:
     def _event(self):
         picked = self._pick()
         return {'type': 'devices', 'devices': [asdict(d) for d in self._devices],
-                'selected': self._key(picked) if picked else None}
+                'selected': self._key(picked) if picked else None, 'adb_error': self._adb_error}
 
     # one poll
     def snapshot(self):
-        found = self._scan()
+        found, adb_error = self._scan()
         with self._lock:
             old = [asdict(d) for d in self._devices]
             old_selected = self._key(self._pick()) if self._devices else None
+            old_error, self._adb_error = self._adb_error, adb_error
             self._devices = found
             if not any(self._key(d) == self._selected for d in found):
                 self._selected = self._key(found[0]) if found else None
-            changed = old != [asdict(d) for d in found] or old_selected != self._selected
+            changed = old != [asdict(d) for d in found] or old_selected != self._selected or old_error != adb_error
             event = self._event() if changed else None
+        if adb_error != old_error:
+            # Reported once when the error appears or changes, not on every poll.
+            self._bus.emit(activity_event(adb_error, 'warn') if adb_error
+                           else activity_event('ADB is working again', 'ok'))
         if event:
             self._bus.emit(event)
         return list(found)
 
     def _scan(self):
+        """(devices found, ADB error or None)."""
         found, seen = [], set()
-        for device in self._adb_devices():
+        adb_found, adb_error = self._adb_devices()
+        for device in adb_found:
             found.append(device)
             seen.add(device.serial)
         locations = {d.usb_location for d in found if d.usb_location}
         found.extend(self._port_devices())
         found.extend(d for d in self._usb_devices()
                      if d.serial not in seen and d.usb_location not in locations)
-        return found
+        return found, adb_error
 
     def _adb(self, adb, *args):
         result = self._run([adb, *args], capture_output=True, text=True, timeout=ADB_TIMEOUT,
@@ -201,14 +218,15 @@ class DeviceMonitor:
         return result.stdout
 
     def _adb_devices(self):
+        """(phones listed by ADB, error message or None)."""
         adb = self._adb_path_fn()
         if not adb:
-            return []
+            return [], 'ADB was not found, so phones with USB debugging are not listed. Set its path in Settings.'
         try:
             states = adb_states(self._adb(adb, 'devices', '-l'))
-        except Exception:
-            return []
-        return [self._adb_device(adb, serial, state) for serial, state in states.items()]
+        except Exception as exc:  # noqa: BLE001 - any ADB failure is shown, then polling goes on
+            return [], f'ADB failed, so phones with USB debugging are not listed: {str(exc) or type(exc).__name__}'
+        return [self._adb_device(adb, serial, state) for serial, state in states.items()], None
 
     def _adb_device(self, adb, serial, state):
         snap = DeviceSnapshot(serial=serial, mode='unresponsive', usb_location=self._location(serial),
@@ -228,7 +246,7 @@ class DeviceMonitor:
                 snap.model = props.get('ro.product.model') or None
                 snap.os_family, snap.os_label, snap.supported, snap.unsupported_reason = \
                     family, label, supported, reason
-                snap.profile = _profile_name(family, snap.fingerprint)
+                snap.profile = _profile_name(snap.fingerprint)
                 snap.bootloader = _bootloader(props)
                 snap.battery = self._battery(adb, serial)
             except Exception:

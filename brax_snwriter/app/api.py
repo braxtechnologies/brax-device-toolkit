@@ -61,6 +61,7 @@ class Api:
                     'adb': values['adb'], 'data_dir': str(self._root)},
             'device': device,
             'devices': devices,
+            'adb_error': monitor.adb_error() if monitor and hasattr(monitor, 'adb_error') else None,
             'job': jobs.current() if jobs else None,
             'recovery': jobs.recovery() if jobs else None,
         }

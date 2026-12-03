@@ -88,6 +88,10 @@ class MockMonitor:
     def resume(self):
         pass
 
+    @staticmethod
+    def adb_error():
+        return None
+
     def select(self, serial):
         if not any(d['serial'] == serial for d in self._devices):
             raise ApiError('unknown_device', f'No device {serial}')
