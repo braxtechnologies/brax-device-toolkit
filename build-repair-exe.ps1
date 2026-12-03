@@ -7,7 +7,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Dependency license collection failed.' }
 # Both distributions include Python. Vendor flashing software and USB drivers
 # remain external dependencies; never copy a workstation's vendor folder here.
 $common = @('--noconfirm', '--windowed', '--collect-all', 'webview', '--hidden-import', 'webview.platforms.edgechromium',
-    '--hidden-import', 'clr', '--name', 'BraxRepairTool',
+    '--hidden-import', 'clr', '--exclude-module', 'tkinter', '--name', 'BraxRepairTool',
     '--paths', $PSScriptRoot,
     '--add-data', "$PSScriptRoot\brax_snwriter\assets;brax_snwriter/assets",
     '--add-data', "$PSScriptRoot\brax_snwriter\app\web;brax_snwriter/app/web",

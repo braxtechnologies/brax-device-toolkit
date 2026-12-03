@@ -1,10 +1,19 @@
 # Third-party components
 
 Brax source code is covered by LICENSE. Dependencies retain their own licenses.
-Packaged builds include Python (PSF license), Tcl/Tk (their BSD-style licenses),
-pyserial (BSD license) and the PyInstaller bootloader (GPL with its distribution
-exception). Preserve the notices supplied with these components. Their inclusion
-does not change the license on Brax's code.
+Packaged Windows builds include Python (PSF license), pyserial (BSD), pywebview
+(BSD 3-Clause) and the packages it uses on Windows: pythonnet (MIT), clr_loader
+(MIT), cffi (MIT), pycparser (BSD 3-Clause), bottle (MIT), proxy_tools (MIT) and
+typing_extensions (PSF). pywebview also carries Microsoft's WebView2 SDK DLLs
+(see `licenses/webview2-NOTICE.txt`); the WebView2 runtime itself is part of
+Windows and is not bundled. The PyInstaller bootloader is included under the GPL
+with its distribution exception. Tcl/Tk is no longer bundled. Preserve the
+notices supplied with these components. Their inclusion does not change the
+license on Brax's code.
+
+On Linux the app runs from a virtual environment created by `linux/setup.sh`, which
+installs PyQt6 and PyQt6-WebEngine (GPL v3, bundling Qt under LGPL v3) and QtPy (MIT)
+from PyPI; they are not redistributed by this project.
 
 SP Flash Tool, MediaTek download agents, Android platform-tools, USB drivers and
 OS images are external, separately licensed software. They are not in this source
@@ -26,9 +35,10 @@ except where noted:
 - JetBrains Mono 2.304 Regular (SIL OFL 1.1): `web/styles/fonts/JetBrainsMono-Regular.woff2`.
   Licence: `licenses/jetbrains-mono-OFL.txt`.
 
-Fallback notices (some Windows wheels omit them):
+Fallback notices (some wheels omit them):
 - pyserial 3.5: https://github.com/pyserial/pyserial/blob/v3.5/LICENSE.txt
-- Tcl: https://github.com/tcltk/tcl/blob/core-8-6-14/license.terms
+- proxy_tools 0.1.0: MIT, as declared in its package metadata (`licenses/proxy_tools-0.1.0-LICENSE.txt`)
 
-The build copies installed dependency notices and these fallbacks into its
-`licenses` data folder. The ZIP exposes them under `_internal/licenses`.
+The build (`tools/collect_licenses.py`) copies installed dependency notices, these
+fallbacks and the WebView2 note into its `licenses` data folder, and fails if a
+bundled package has no notice. The ZIP exposes them under `_internal/licenses`.

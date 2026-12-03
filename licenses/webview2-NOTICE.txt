@@ -1,0 +1,12 @@
+Microsoft Edge WebView2
+
+On Windows the app window is drawn by the Microsoft Edge WebView2 runtime, which
+is part of Windows 10/11 and is not included in this build.
+
+pywebview (BSD 3-Clause, see pywebview/) bundles these files from Microsoft's
+WebView2 SDK (the Microsoft.Web.WebView2 NuGet package) in webview/lib:
+Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.WinForms.dll and the
+WebView2Loader.dll files under runtimes/. They are Copyright (C) Microsoft
+Corporation, unmodified, and redistributed under the license distributed with
+the Microsoft.Web.WebView2 NuGet package (https://www.nuget.org/packages/Microsoft.Web.WebView2).
+That license does not change the license of Brax's code.

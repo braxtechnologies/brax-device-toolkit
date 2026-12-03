@@ -28,6 +28,7 @@ Tool flashing. Check results carefully after the first runs of those flows.
 | Requirement | Debian / Ubuntu / Mint |
 | --- | --- |
 | Python 3.11+ with venv | `sudo apt install python3 python3-venv` (the window uses pywebview with Qt from pip; no Tk needed) |
+| Qt runtime libraries | `sudo apt install libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-shape0 libxcb-randr0 libxcb-xinerama0 libnss3` (the setup script lists the missing ones) |
 | ADB | `sudo apt install adb`, or Android SDK platform-tools (`~/Android/Sdk/platform-tools/adb` is found automatically) |
 | USB/serial access | udev rules in `linux/70-brax3.rules` (installed by the setup script) |
 | SP Flash Tool (optional) | The **Linux** v6 build, extracted as a whole folder; the Windows build does not run here |
@@ -40,7 +41,7 @@ BROM and META ports as `/dev/ttyACM*`.
 ```sh
 git clone https://github.com/braxtechnologies/brax-device-toolkit.git
 cd brax-device-toolkit
-./linux/setup.sh            # creates .venv, offers udev rules and a menu entry
+./linux/setup.sh            # creates .venv, checks Qt libraries, offers udev rules and a menu entry
 ./linux/brax-device-toolkit # start the app
 ```
 

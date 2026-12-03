@@ -1,6 +1,7 @@
 #!/bin/sh
 # Prepare Brax Device Toolkit on Debian, Ubuntu or Linux Mint.
-# Creates .venv, installs pyserial and pywebview (Qt), optionally installs udev rules and a menu entry.
+# Creates .venv, installs pyserial and pywebview (Qt), checks the Qt runtime libraries,
+# optionally installs udev rules and a menu entry.
 set -eu
 here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 python=${PYTHON:-python3}
@@ -25,6 +26,22 @@ chmod +x "$here/linux/brax-device-toolkit"
 echo "Python environment ready: $here/.venv"
 
 command -v adb >/dev/null 2>&1 || echo "Note: adb is not on PATH. Install it (sudo apt install adb) or choose it in the app."
+
+# The window uses Qt (PyQt6 + Qt WebEngine). The wheels bundle Qt itself, but these system
+# libraries must be present for the X11/Wayland platform plugin and the web engine.
+qt_libs="libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-shape0 libxcb-randr0 libxcb-xinerama0 libnss3"
+if command -v dpkg-query >/dev/null 2>&1; then
+    qt_missing=""
+    for lib in $qt_libs; do
+        dpkg-query -W -f='${Status}' "$lib" 2>/dev/null | grep -q 'ok installed' || qt_missing="$qt_missing $lib"
+    done
+    if [ -n "$qt_missing" ]; then
+        echo "Note: the app window needs these Qt runtime libraries, which are not installed:$qt_missing"
+        echo "Install with: sudo apt install$qt_missing"
+    fi
+fi
+"$here/.venv/bin/python" -c 'import PyQt6.QtWebEngineWidgets' 2>/dev/null || \
+    echo "Note: Qt WebEngine could not be loaded. Install the libraries listed above, then run this script again."
 
 rules=/etc/udev/rules.d/70-brax3.rules
 if [ ! -f "$rules" ] || ! cmp -s "$here/linux/70-brax3.rules" "$rules"; then
