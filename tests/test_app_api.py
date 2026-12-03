@@ -1,10 +1,20 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from brax_snwriter import platform_support
 from brax_snwriter.app import mock, settings
 from brax_snwriter.app.api import Api, ApiError, Services
 from brax_snwriter.app.bus import EventBus
+
+
+def setUpModule():
+    # Ubuntu Touch identity is refused up front on Windows in this beta (services/meta.platform_refusal).
+    # These tests exercise the Linux flow, so they run it as on Linux on every CI platform.
+    patcher = patch.object(platform_support, 'IS_WINDOWS', False)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class FakeWindow:

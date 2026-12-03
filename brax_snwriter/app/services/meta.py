@@ -5,11 +5,17 @@ job context; they never write a record.
 """
 from contextlib import contextmanager
 
-from brax_snwriter import profiles
+from brax_snwriter import platform_support, profiles
 from brax_snwriter.app.jobs import JobCancelled, NothingWritten
 from brax_snwriter.device_connection import boot_meta, boot_meta_from_preloader, return_normal
 from brax_snwriter.discovery import check_connection
 from brax_snwriter.platform_support import usb_device_location
+
+# Without ADB (Ubuntu Touch) service mode is entered from the preloader on the phone's USB port.
+# The device monitor learns that port from sysfs on Linux only, and the Windows path has not been
+# tested on hardware, so this beta refuses it up front instead of failing after a restart.
+WINDOWS_MANUAL_RESTART_REASON = ('Identity on {label} is not yet supported on Windows in this beta. '
+                                 'Use the toolkit on Linux for this phone.')
 
 _STATE_TEXT = {
     'reboot_requested': 'Restarting the phone into service mode',
@@ -28,6 +34,13 @@ def _reporter(ctx):
             return  # repeated many times a second while a port appears; not useful to the user
         ctx.log({'msg': _STATE_TEXT.get(state, state.replace('_', ' ').capitalize()), 'level': 'info'})
     return report
+
+
+def platform_refusal(profile):
+    """Why this PC cannot run identity operations for the profile, or None."""
+    if not profile.adb and platform_support.IS_WINDOWS:
+        return WINDOWS_MANUAL_RESTART_REASON.format(label=profile.label)
+    return None
 
 
 def profile_for(device):
@@ -73,6 +86,9 @@ def enter_meta(ctx, device, profile, adb, operation='imei'):
         checked = check_connection(adb, serial, operation)
         result = boot_meta(adb, serial, checked['usb_location'], report=report)
     else:
+        refusal = platform_refusal(profile)
+        if refusal:
+            raise ValueError(refusal)
         location = usb_device_location(device.get('usb_location'))
         if not location:
             raise ValueError('The USB port of this phone is not known. Unplug it, plug it in again and retry.')

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from brax_snwriter import profiles
+from brax_snwriter import platform_support, profiles
 from brax_snwriter.advanced_records import save_snapshot
 from brax_snwriter.app.devices import DeviceSnapshot
 from brax_snwriter.app.jobs import NothingWritten
@@ -13,6 +13,15 @@ from brax_snwriter.app.services import meta
 from brax_snwriter.app.services.identity import IdentityService, job_kinds
 from brax_snwriter.app.services.records import RecordsService
 from brax_snwriter.imei import decode_record, encode_record
+
+
+def setUpModule():
+    # Ubuntu Touch identity is refused up front on Windows in this beta (services/meta.platform_refusal).
+    # These tests exercise the Linux flow, so they run it as on Linux on every CI platform.
+    patcher = mock.patch.object(platform_support, 'IS_WINDOWS', False)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
 
 IMEI1, IMEI2 = '490154203237518', '356938035643809'
 OTHER1 = '352099001761481'
@@ -232,6 +241,16 @@ class PrepareTests(IdentityTestBase):
             self.service.prepare(FakeCtx(), iode)
         fakes.mocks['enter_meta'].assert_not_called()
         self.assertIsNone(self.service.prepared())
+
+    def test_ubuntu_touch_identity_refused_on_windows(self):
+        fakes = EngineFakes(self, [])
+        with mock.patch.object(meta.platform_support, 'IS_WINDOWS', True):
+            status = self.service.status(ut_device())
+            self.assertFalse(status['supported'])
+            self.assertIn('not yet supported on Windows', status['reason'])
+            with self.assertRaisesRegex(ValueError, 'not yet supported on Windows'):
+                self.service.prepare(FakeCtx(), ut_device())
+        fakes.mocks['enter_meta'].assert_not_called()
 
     def test_support_reason_for_iodeos(self):
         iode = ut_device(os_family='iodeos', fingerprint=profiles.IODEOS.fingerprint, profile='iodeos')

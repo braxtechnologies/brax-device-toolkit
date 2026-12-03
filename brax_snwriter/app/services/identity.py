@@ -25,7 +25,7 @@ from brax_snwriter import mac_records, profiles
 from brax_snwriter.app.jobs import JobCancelled
 from brax_snwriter.app.paths import new_record_path
 from brax_snwriter.app.services.meta import (enter_meta, leave_meta, monitor_paused, nothing_written,
-                                             nothing_written_on_error, profile_for)
+                                             nothing_written_on_error, platform_refusal, profile_for)
 from brax_snwriter.app.services.records import BLANK_IMEI_RECORD, RecordsService
 from brax_snwriter.app.services.selection import selected_device
 from brax_snwriter.imei import inspect_imeis, validate_imei, write_assigned
@@ -72,6 +72,8 @@ def identity_support(device):
     fields = offered_fields(profile)
     if not fields:
         return refused(f'IMEI service is not yet verified on {profile.label}.')
+    if platform_refusal(profile):
+        return refused(platform_refusal(profile))
     return {'supported': True, 'reason': None, 'fields': fields, 'restart_needed': not profile.adb}
 
 

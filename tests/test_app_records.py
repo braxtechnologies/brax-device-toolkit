@@ -5,13 +5,22 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from brax_snwriter import profiles
+from brax_snwriter import platform_support, profiles
 from brax_snwriter.advanced_records import save_snapshot
 from brax_snwriter.app.jobs import NothingWritten
 from brax_snwriter.app.services import meta
 from brax_snwriter.app.services import records as records_module
 from brax_snwriter.app.services.records import RecordsService
 from brax_snwriter.imei import encode_record
+
+
+def setUpModule():
+    # Ubuntu Touch identity is refused up front on Windows in this beta (services/meta.platform_refusal).
+    # These tests exercise the Linux flow, so they run it as on Linux on every CI platform.
+    patcher = mock.patch.object(platform_support, 'IS_WINDOWS', False)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
 
 IMEI1, IMEI2 = '490154203237518', '356938035643809'
 OTHER1, OTHER2 = '352099001761481', '358240051111110'
@@ -381,6 +390,18 @@ class JobKindTests(RecordsTestBase):
 
 
 class MetaHelperTests(unittest.TestCase):
+    def test_ubuntu_touch_identity_refused_up_front_on_windows(self):
+        with mock.patch.object(meta.platform_support, 'IS_WINDOWS', True):
+            support = records_module.identity_support(ut_device())
+            self.assertFalse(support['supported'])
+            self.assertIn('not yet supported on Windows', support['reason'])
+            with mock.patch.object(meta, 'boot_meta_from_preloader') as boot:
+                with self.assertRaisesRegex(ValueError, 'not yet supported on Windows'):
+                    meta.enter_meta(FakeCtx(), ut_device(), profiles.UBUNTU_TOUCH, None)
+            boot.assert_not_called()
+        with mock.patch.object(meta.platform_support, 'IS_WINDOWS', False):
+            self.assertTrue(records_module.identity_support(ut_device())['supported'])
+
     def test_enter_meta_without_adb_waits_for_restart(self):
         ctx = FakeCtx()
         with mock.patch.object(meta, 'boot_meta_from_preloader',

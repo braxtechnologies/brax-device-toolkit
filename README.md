@@ -13,8 +13,8 @@ installation, formatting and PC setup are not part of this build.
 | --- | --- |
 | Supported phone | BraX3 only. Any other phone is shown as unsupported. |
 | OS detection | iodéOS and Ubuntu Touch are detected. Any other OS gets an Unsupported state with its reason. |
-| Identity backup, restore, write and verify (IMEI) on Ubuntu Touch | Available |
-| Identity backup, restore, write and verify on iodéOS | Implemented, pending verification on real hardware |
+| Identity backup, restore, write and verify (IMEI) on Ubuntu Touch | Available on Linux only. On Windows the app refuses it in this beta, because entering service mode there is not tested yet. |
+| Identity backup, restore, write and verify on iodéOS | Not supported in this beta. The phone is detected, but identity operations are refused until reading the identity in service mode has been verified on real hardware. |
 | Install OS, PC Setup, Rescue and Logs bundle | Not in this build; they come in later beta builds |
 | Home, first run, Logs and Settings (light or dark theme) | Available |
 

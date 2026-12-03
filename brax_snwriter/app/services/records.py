@@ -14,7 +14,7 @@ from brax_snwriter.advanced_records import save_snapshot, serial_text
 from brax_snwriter.app.jobs import JobCancelled
 from brax_snwriter.app.paths import new_record_path
 from brax_snwriter.app.services.meta import (enter_meta, leave_meta, monitor_paused, nothing_written,
-                                              nothing_written_on_error, profile_for)
+                                              nothing_written_on_error, platform_refusal, profile_for)
 from brax_snwriter.app.services.selection import selected_device
 from brax_snwriter.discovery import OPERATION_NAMES
 from brax_snwriter.imei import decode_record, inspect_imeis, write_assigned
@@ -45,6 +45,8 @@ def identity_support(device):
     operations = sorted(profile.operations & IMPLEMENTED)
     if not operations:
         return refused(f'Identity backup is not yet verified on {profile.label}.')
+    if platform_refusal(profile):
+        return refused(platform_refusal(profile))
     return {'supported': True, 'reason': None, 'operations': operations, 'restart_needed': not profile.adb}
 
 

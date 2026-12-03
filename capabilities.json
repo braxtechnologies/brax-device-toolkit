@@ -3,8 +3,8 @@
   "version": "0.1.0-beta (M1)",
   "supported_device": "BraX3",
   "operating_systems": {
-    "iodeos": "detected; identity backup, restore, write and verify implemented, pending hardware verification",
-    "ubuntu-touch": "detected; identity backup, restore, write and verify (IMEI) available"
+    "iodeos": "detected; identity operations not supported in this beta (pending META verification on hardware)",
+    "ubuntu-touch": "detected; identity backup, restore, write and verify (IMEI) available on Linux only"
   },
   "capabilities": [
     {
@@ -14,13 +14,13 @@
     },
     {
       "name": "Identity backup, restore, write and verify (Ubuntu Touch, IMEI)",
-      "status": "available",
-      "details": "Backs up records before any write, verifies readback and checks persistence after restart. Use identifiers assigned to the phone."
+      "status": "available-linux-only",
+      "details": "Linux only: on Windows it is refused up front in this beta, because entering service mode there is not tested. Backs up records before any write, verifies readback and checks persistence after restart. Use identifiers assigned to the phone."
     },
     {
       "name": "Identity backup, restore, write and verify (iodeOS)",
-      "status": "pending-hardware-verification",
-      "details": "Implemented with the same safety checks; not yet verified on real hardware."
+      "status": "not-supported-in-this-beta",
+      "details": "The phone is detected, but identity operations are refused until reading the identity in service mode (META) has been verified on real hardware."
     },
     {
       "name": "Install OS",
