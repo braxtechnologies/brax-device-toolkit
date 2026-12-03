@@ -10,12 +10,14 @@ import { ActivityDrawer } from './components/ActivityDrawer.js';
 import { Placeholder } from './screens/Placeholder.js';
 import { Unavailable } from './screens/Unavailable.js';
 import { Backup } from './screens/Backup.js';
+import { Identity } from './screens/Identity.js';
 
 // Keyed by the `module` field of each route.
 const SCREENS = {
   'Placeholder.js': Placeholder,
   'Unavailable.js': Unavailable,
   'Backup.js': Backup,
+  'Identity.js': Identity,
 };
 
 function App() {

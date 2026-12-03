@@ -5,7 +5,7 @@ export const ROUTES = [
   { id: 'backup', label: 'Backup & Restore', module: 'Backup.js' },
   { id: 'install', label: 'Install OS', module: 'Unavailable.js' },
   { id: 'rescue', label: 'Rescue', module: 'Unavailable.js' },
-  { id: 'identity', label: 'Identity', module: 'Placeholder.js' },
+  { id: 'identity', label: 'Identity', module: 'Identity.js' },
   { id: 'logs', label: 'Logs & Support', module: 'Placeholder.js' },
   { id: 'settings', label: 'Settings & About', module: 'Placeholder.js' },
 ];

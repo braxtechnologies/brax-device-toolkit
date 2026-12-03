@@ -7,7 +7,7 @@ from unittest import mock
 
 from brax_snwriter.app.api import ApiError
 from brax_snwriter.app.bus import EventBus
-from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
+from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner, NothingWritten
 from brax_snwriter.session import IndeterminateWrite
 
 
@@ -134,6 +134,27 @@ class JobRunnerTests(unittest.TestCase):
         self.assertEqual(job['state'], 'cancelled')
         self.assertTrue(job['recovery_required'])
         self.assertTrue(self.marker.exists())
+
+    def test_nothing_written_fails_without_recovery_lock(self):
+        def fn(ctx):
+            self.assertTrue(self.marker.exists())  # still written before fn runs
+            raise NothingWritten('Refused. Nothing was written.')
+        self.runner.start('write', fn, mutating=True)
+        job = wait_finished(self.runner)
+        self.assertEqual((job['state'], job['error']), ('failed', 'Refused. Nothing was written.'))
+        self.assertIs(job['recovery_required'], False)
+        self.assertTrue(job['nothing_written'])
+        self.assertFalse(self.marker.exists())
+        self.assertIsNone(self.runner.recovery())
+        self.runner.start('write', lambda ctx: {}, mutating=True)  # not locked
+        self.assertEqual(wait_finished(self.runner)['state'], 'done')
+
+    def test_nothing_written_in_read_only_job_is_a_plain_failure(self):
+        self.runner.start('read', lambda ctx: (_ for _ in ()).throw(NothingWritten('no')), mutating=False)
+        job = wait_finished(self.runner)
+        self.assertEqual(job['state'], 'failed')
+        self.assertNotIn('recovery_required', job)
+        self.assertFalse(self.marker.exists())
 
     def test_step_and_progress_events(self):
         def fn(ctx):

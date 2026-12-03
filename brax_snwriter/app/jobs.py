@@ -2,7 +2,8 @@
 
 A mutating job writes recovery-required.json before it runs and removes it only when the job
 returns normally; a failure of any kind (including IndeterminateWrite) leaves it behind, so the
-lock survives an app restart until the user clears it.
+lock survives an app restart until the user clears it. The one exception is NothingWritten: a job
+raises it to refuse before its first phone write, so there is nothing to recover from.
 """
 import json
 import threading
@@ -25,6 +26,13 @@ class JobBusy(Exception):
 
 class JobCancelled(Exception):
     """Raised by a job function that stopped because the user cancelled it."""
+
+
+class NothingWritten(Exception):
+    """Raised by a job that refused or stopped before its first phone write.
+
+    The job is reported failed, but a mutating job does not leave the recovery lock behind.
+    """
 
 
 def _now():
@@ -117,15 +125,17 @@ class JobRunner:
 
     def _run(self, job_id, kind, fn, ctx, mutating):
         state, result, error = 'done', None, None
-        keep_marker = False
+        keep_marker = nothing_written = False
         try:
             result = fn(ctx) or {}
+        except NothingWritten as exc:
+            state, error, nothing_written = 'failed', str(exc), True
         except JobCancelled:
             state, keep_marker = 'cancelled', mutating
         except Exception as exc:  # noqa: BLE001 - any failure of a job must reach the UI
             state, error, keep_marker = 'failed', str(exc), mutating
         with self._lock:
-            extra = {}
+            extra = {'nothing_written': True} if nothing_written else {}
             note = ''
             try:
                 if mutating:
@@ -134,6 +144,8 @@ class JobRunner:
                         self._write_marker(job_id, kind, ctx)  # refresh record_dir if the job set it
                     else:
                         self._marker.unlink(missing_ok=True)
+                        if nothing_written:
+                            extra['recovery_required'] = False
             except OSError as exc:
                 # Never leave the runner stuck: if the marker could not be removed the lock stays.
                 if not keep_marker:

@@ -7,6 +7,7 @@ from unittest import mock
 
 from brax_snwriter import profiles
 from brax_snwriter.advanced_records import save_snapshot
+from brax_snwriter.app.jobs import NothingWritten
 from brax_snwriter.app.services import meta
 from brax_snwriter.app.services import records as records_module
 from brax_snwriter.app.services.records import RecordsService
@@ -130,7 +131,7 @@ class RestorePlanTests(RecordsTestBase):
         plan = self.service.restore_plan(record, ut_device(), True)
         with mock.patch.object(records_module, 'enter_meta') as enter, \
                 mock.patch.object(records_module, 'write_assigned') as write:
-            with self.assertRaisesRegex(ValueError, 'acknowledg'):
+            with self.assertRaisesRegex(NothingWritten, 'acknowledgment. Nothing was written'):
                 self.service.restore(FakeCtx(), plan, False)
         enter.assert_not_called()
         write.assert_not_called()
@@ -265,10 +266,16 @@ class RestoreTests(RecordsTestBase):
     def test_restore_initialises_blank_records(self):
         record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
         plan = self.service.restore_plan(record, ut_device(), False)
-        blank = {i: BLANK for i in range(1, 11)}
+        blank = imei_records()
+        blank[2] = BLANK
         fakes = EngineFakes(self, [blank, imei_records()])
-        self.service.restore(FakeCtx(), plan, False)
+        ctx = FakeCtx()
+        result = self.service.restore(ctx, plan, False)
         self.assertTrue(fakes.writes[0][3])
+        self.assertEqual(result['initialized_blank'], [2])
+        self.assertIn({'msg': 'Initialising empty IMEI record for SIM 2', 'level': 'warn'}, ctx.logs)
+        review = json.loads((ctx.record_dir / 'review.json').read_text())
+        self.assertEqual(review['initialize_blank'], [2])
 
     def test_restore_skips_write_when_values_already_match(self):
         record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
@@ -283,8 +290,8 @@ class RestoreTests(RecordsTestBase):
         record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot(OTHER_SERIAL, OTHER1, OTHER2))
         plan = self.service.restore_plan(record, ut_device(), False)
         fakes = EngineFakes(self, [])
-        result = self.service.restore(FakeCtx(), plan, False)
-        self.assertEqual(result['restored'], [])
+        with self.assertRaisesRegex(NothingWritten, 'Nothing to restore'):
+            self.service.restore(FakeCtx(), plan, False)
         fakes.mocks['enter_meta'].assert_not_called()
 
     def test_cancel_before_write_returns_normally_after_leaving_meta(self):
@@ -303,9 +310,24 @@ class RestoreTests(RecordsTestBase):
         record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
         plan = self.service.restore_plan(record, ut_device(), False)
         fakes = EngineFakes(self, [])
-        with self.assertRaisesRegex(ValueError, 'different phone'):
+        with self.assertRaisesRegex(NothingWritten, 'different phone'):
             self.service.restore(FakeCtx(), plan, False, expected_serial=OTHER_SERIAL)
         fakes.mocks['enter_meta'].assert_not_called()
+
+    def test_meta_entry_timeout_is_nothing_written(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        fakes = EngineFakes(self, [])
+        fakes.mocks['enter_meta'].side_effect = TimeoutError('selected phone did not expose a verified META endpoint')
+        with self.assertRaisesRegex(NothingWritten, 'META endpoint. Nothing was written'):
+            self.service.restore(FakeCtx(), plan, False)
+        self.assertEqual(fakes.writes, [])
+
+    def test_restore_result_lists_no_blank_initialisation(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        EngineFakes(self, [imei_records(OTHER1, OTHER2), imei_records()])
+        self.assertEqual(self.service.restore(FakeCtx(), plan, False)['initialized_blank'], [])
 
 
 class JobKindTests(RecordsTestBase):
@@ -332,10 +354,15 @@ class JobKindTests(RecordsTestBase):
         fakes = EngineFakes(self, [])
         monitor = self.monitor(ut_device())
         fn, _ = records_module.job_kinds(self.service, monitor)['records.restore']
-        with self.assertRaisesRegex(ValueError, 'acknowledg'):
+        with self.assertRaisesRegex(NothingWritten, 'acknowledg'):
             fn(FakeCtx(), {'record_id': record, 'include_identity': True})
         fakes.mocks['enter_meta'].assert_not_called()
         monitor.resume.assert_called_once()
+
+    def test_restore_job_plan_error_is_nothing_written(self):
+        fn, _ = records_module.job_kinds(self.service, self.monitor(ut_device()))['records.restore']
+        with self.assertRaisesRegex(NothingWritten, 'No identity backup nope. Nothing was written'):
+            fn(FakeCtx(), {'record_id': 'nope'})
 
 
 class MetaHelperTests(unittest.TestCase):

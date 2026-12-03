@@ -3,12 +3,13 @@ import os
 import platform
 import subprocess
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from brax_snwriter import __version__
 from brax_snwriter.app import settings
+from brax_snwriter.app.services.selection import selected_device
 
 THEMES = ('light', 'dark')
 
@@ -31,7 +32,7 @@ class Services:
     jobs: Optional[Any] = None
     identity: Optional[Any] = None
     records: Optional[Any] = None
-    # kind -> (fn(JobContext, params) -> dict, mutating); later tasks register identity.* / records.*
+    # kind -> (fn(JobContext, params) -> dict, mutating)
     registry: Dict[str, Tuple[Callable, bool]] = field(default_factory=dict)
 
 
@@ -50,8 +51,7 @@ class Api:
     def get_state(self):
         monitor, jobs = self._services.monitor, self._services.jobs
         devices = list(monitor.devices()) if monitor else []
-        selected = monitor.selected() if monitor else None
-        device = asdict(selected) if selected else None
+        device = selected_device(monitor)
         return {
             'app': {'version': __version__, 'platform': platform.system() or sys.platform,
                     'theme': settings.load(self._root)['theme']},
@@ -94,8 +94,17 @@ class Api:
         except JobBusy as exc:
             raise ApiError('busy', str(exc)) from exc
 
+    def identity_status(self):
+        """Whether the identity write can run on the selected phone, and the session in progress."""
+        return _need(self._services.identity, 'Identity').status(self._selected())
+
     def identity_review(self, values):
-        return _need(self._services.identity, 'Identity').review(values)
+        """Reviews values against the latest prepare, which the service keeps (never the client)."""
+        identity = _need(self._services.identity, 'Identity')
+        prepared = identity.prepared()
+        if prepared is None:
+            raise ApiError('not_prepared', 'Prepare the phone first')
+        return identity.review(values, prepared)
 
     def records_list(self):
         return _need(self._services.records, 'Records').list()
@@ -112,9 +121,7 @@ class Api:
             raise ApiError('restore_refused', str(exc)) from exc
 
     def _selected(self):
-        monitor = self._services.monitor
-        selected = monitor.selected() if monitor else None
-        return asdict(selected) if selected else None
+        return selected_device(self._services.monitor)
 
     def open_folder(self, record_id=None):
         folder = self._root

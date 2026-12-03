@@ -23,6 +23,11 @@ function when(iso) {
   return d.toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+// The title of a refused job already says nothing was written; the message need not repeat it.
+function failure(job) {
+  return job.nothing_written ? String(job.error || '').replace(/\s*Nothing was written to the phone\.$/, '') : job.error;
+}
+
 function errorText(err) {
   return (err && err.message) || String(err);
 }
@@ -43,7 +48,7 @@ function JobPanel({ job, onCancel, onDismiss }) {
       ${running && job.step === 'Enter service mode' ? html`
         <span class="sm t4">If the activity log asks you to restart the phone, do it now. The phone is caught as it starts.</span>` : null}
       ${job.state === 'failed' ? html`
-        <${Note} tone="risk" title="Stopped.">${job.error}${job.recovery_required
+        <${Note} tone="risk" title=${job.nothing_written ? 'Stopped. Nothing was written to the phone.' : 'Stopped.'}>${failure(job)}${job.recovery_required
           ? ' The phone may have been changed; keep the backups and resolve it on the Recovery screen.' : ''}<//>` : null}
       ${job.state === 'cancelled' ? html`<${Note} tone="warn" title="Cancelled.">${job.recovery_required
         ? 'A write may have started; resolve it on the Recovery screen.' : 'Nothing on the phone was changed.'}<//>` : null}
@@ -51,6 +56,8 @@ function JobPanel({ job, onCancel, onDismiss }) {
       ${job.state === 'done' && !result.cancelled ? html`
         <${Note} tone="ok" title=${job.kind === 'records.backup' ? 'Backup saved.' : 'Restore finished.'}>
           ${result.message || 'No phone records were changed.'}
+          ${(result.initialized_blank || []).length
+            ? ` Initialised the empty IMEI record for SIM ${result.initialized_blank.join(' and SIM ')}.` : ''}
           ${result.normal_confirmed === false ? ' Check that the phone has started normally.' : ''}<//>` : null}
       <div class="row">
         ${running ? html`<button type="button" class="btn ghost s" onClick=${onCancel}>Cancel</button>` : html`
@@ -119,6 +126,8 @@ function PlanRows({ plan }) {
         <div class="row top"><${Pill} tone="ok" className="w2">Restored<//><span class="grow">${i.label}: <span class="v">${i.value}</span></span></div>`)}
       ${plan.skip.map((i) => html`
         <div class="row top"><${Pill} className="w2">Skipped<//><span class="grow">${i.label} — ${i.reason}</span></div>`)}
+      ${plan.restore.some((i) => i.field === 'imei1' || i.field === 'imei2') ? html`
+        <div class="row top"><${Pill} tone="info" className="w2">Initialise<//><span class="grow">If an IMEI record on the phone is empty, it is initialised with the value from the backup. The activity log and the result name each record initialised.</span></div>` : null}
       <div class="row top"><${Pill} className="w2">Kept<//><span class="grow">Everything else on the phone, including your data, is not touched</span></div>
       ${plan.restore.length ? html`
         <div class="row top"><${Pill} tone="info" className="w2">First<//><span class="grow">The phone's current IMEI records are saved before anything is written</span></div>` : null}

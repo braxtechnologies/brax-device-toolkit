@@ -8,7 +8,12 @@ from brax_snwriter.app.api import ApiError, Services
 from brax_snwriter.app.bus import activity_event
 from brax_snwriter.app.devices import DeviceSnapshot
 from brax_snwriter.app.jobs import JobCancelled, JobRunner
-from brax_snwriter.app.services.records import BACKUP_STEPS, RESTORE_STEPS, build_plan, identity_support
+from brax_snwriter.app.services import identity as identity_jobs
+from brax_snwriter.app.services.identity import (PREPARE_STEPS, VERIFY_STEPS, WRITE_STEPS, IdentityService,
+                                                 check_write)
+from brax_snwriter.app.services.meta import nothing_written
+from brax_snwriter.app.services.records import (BACKUP_STEPS, RESTORE_STEPS, build_plan, identity_support,
+                                                snapshot_values)
 from brax_snwriter.imei import encode_record
 
 MOCK_DEVICE = {
@@ -49,6 +54,12 @@ class MockMonitor:
     def selected(self):
         chosen = next((d for d in self._devices if d['serial'] == self._selected), None)
         return DeviceSnapshot(**chosen) if chosen else None
+
+    def pause(self):
+        pass
+
+    def resume(self):
+        pass
 
     def select(self, serial):
         if not any(d['serial'] == serial for d in self._devices):
@@ -100,6 +111,9 @@ class MockRecords:
     def latest_identity(self, serial):
         return next((r for r in self.list() if r['serial'] == serial), None)
 
+    def identity_values(self, record_id):
+        return snapshot_values(self._records[record_id][1])
+
     def restore_plan(self, record_id, device, include_identity):
         if record_id not in self._records:
             raise ValueError(f'No identity backup {record_id}')
@@ -134,20 +148,85 @@ def _records_jobs(records, monitor, step_seconds):
 
     def restore(ctx, params):
         device = asdict(monitor.selected())
-        plan = records.restore_plan(params.get('record_id'), device, bool(params.get('include_identity')))
+        try:
+            plan = records.restore_plan(params.get('record_id'), device, bool(params.get('include_identity')))
+        except ValueError as exc:
+            raise nothing_written(exc) from exc
         if plan['needs_legal_ack'] and not params.get('legal_ack'):
-            raise ValueError('Copying identity from another phone needs the legal acknowledgment. Nothing was written.')
+            raise nothing_written('Copying identity from another phone needs the legal acknowledgment')
         if not plan['restore']:
-            return {'restored': [], 'written': False, 'message': 'Nothing to restore.'}
+            raise nothing_written('Nothing to restore: every value in this backup is left out for this phone')
         _steps(ctx, RESTORE_STEPS, step_seconds)
         return {'restored': [i['value'] for i in plan['restore']], 'written': True, 'verified': True,
-                'normal_confirmed': False, 'message': 'IMEIs restored and verified after a restart (simulated).'}
+                'initialized_blank': [], 'normal_confirmed': False,
+                'message': 'IMEIs restored and verified after a restart (simulated).'}
 
     return {'records.backup': (backup, False), 'records.restore': (restore, True)}
+
+
+class MockIdentity(IdentityService):
+    """Simulated identity session: SIM 1 reads empty, SIM 2 matches the backup. Review and the
+    write refusals are the real ones; nothing is written to disk."""
+
+    def __init__(self, data_root, records, step_seconds):
+        super().__init__(data_root, records=records)
+        self._step_seconds = step_seconds
+
+    def _simulate(self, ctx, steps, restart_needed):
+        for i, step in enumerate(steps, 1):
+            ctx.step(step)
+            if step == 'Enter service mode' and restart_needed:
+                ctx.log({'msg': 'Restart the phone now (simulated)', 'level': 'warn'})
+            time.sleep(self._step_seconds)
+            if ctx.cancelled:
+                raise JobCancelled()
+            ctx.progress(i, len(steps))
+
+    def prepare(self, ctx, device):
+        support = identity_jobs.identity_support(device)
+        if not support['supported']:
+            raise ValueError(support['reason'])
+        self._prepared = self._written = None
+        self._simulate(ctx, PREPARE_STEPS, support['restart_needed'])
+        backup = self._backup(device['serial'])
+        second = (backup or {}).get('values', {}).get('imei2') or '356938035643809'
+        self._prepared = {
+            'device': dict(device), 'port': '/dev/ttyACM0', 'usb_location': device.get('usb_location'),
+            'in_meta': True, 'profile': device['profile'], 'fields': support['fields'],
+            'restart_needed': support['restart_needed'], 'empty_imei_slots': [1], 'serial_blank': False,
+            'current': {'serial': device['serial'], 'imei1': None, 'imei2': second, 'bluetooth': None, 'wifi': None},
+            'backup': backup}
+        ctx.log({'msg': 'The IMEI record for SIM 1 is empty (simulated)', 'level': 'warn'})
+        return self.prepared()
+
+    def write(self, ctx, prepared, reviewed, legal_ack):
+        check_write(prepared, reviewed, legal_ack)
+        for slot in reviewed['initialize_blank']:
+            ctx.log({'msg': f'Initialising empty IMEI record for SIM {slot}', 'level': 'warn'})
+        self._simulate(ctx, WRITE_STEPS, False)
+        record = '20261203T100600Z-mockidentity'
+        self._written = {'values': dict(reviewed['values']), 'record': record, 'serial': prepared['device']['serial'],
+                         'mac': False}
+        return {'record': record, 'written': True, 'values': reviewed['values'],
+                'initialized_blank': reviewed['initialize_blank'], 'reboot_persistence_verified': False}
+
+    def verify(self, ctx, prepared, reviewed):
+        written = self._written
+        if not written:
+            raise nothing_written('Nothing was written in this session, so there is nothing to verify')
+        if reviewed['values'] != written['values']:
+            raise nothing_written('These values differ from the ones written. Review again')
+        self._simulate(ctx, VERIFY_STEPS, prepared['restart_needed'])
+        self._prepared = self._written = None
+        return {'record': written['record'], 'values': written['values'], 'reboot_persistence_verified': True,
+                'mac_records_verified': False, 'normal_confirmed': not prepared['restart_needed']}
 
 
 def build_services(bus, data_root, step_seconds=STEP_SECONDS):
     registry = {kind: (_fake_job(step_seconds), kind != 'read_info') for kind in JOB_KINDS}
     monitor, records = MockMonitor(bus), MockRecords()
+    identity = MockIdentity(data_root, records, step_seconds)
     registry.update(_records_jobs(records, monitor, step_seconds))
-    return Services(monitor=monitor, jobs=JobRunner(bus, data_root), records=records, registry=registry)
+    registry.update(identity_jobs.job_kinds(identity, monitor))
+    return Services(monitor=monitor, jobs=JobRunner(bus, data_root), identity=identity, records=records,
+                    registry=registry)

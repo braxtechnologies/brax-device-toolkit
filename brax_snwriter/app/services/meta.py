@@ -6,6 +6,7 @@ job context; they never write a record.
 from contextlib import contextmanager
 
 from brax_snwriter import profiles
+from brax_snwriter.app.jobs import JobCancelled, NothingWritten
 from brax_snwriter.device_connection import boot_meta, boot_meta_from_preloader, return_normal
 from brax_snwriter.discovery import check_connection
 from brax_snwriter.platform_support import usb_device_location
@@ -44,6 +45,22 @@ def monitor_paused(monitor):
     finally:
         if monitor is not None:
             monitor.resume()
+
+
+def nothing_written(message):
+    """NothingWritten whose message ends by saying so."""
+    return NothingWritten(f'{str(message).rstrip(". ")}. Nothing was written to the phone.')
+
+
+@contextmanager
+def nothing_written_on_error():
+    """Reports any failure inside the block as NothingWritten. The block must not write records."""
+    try:
+        yield
+    except (NothingWritten, JobCancelled):
+        raise
+    except Exception as exc:  # noqa: BLE001 - every failure before a write is reported the same way
+        raise nothing_written(exc) from exc
 
 
 def enter_meta(ctx, device, profile, adb, operation='imei'):

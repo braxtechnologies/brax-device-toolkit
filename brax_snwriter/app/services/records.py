@@ -7,14 +7,15 @@ journal backup, readback). A restore is then verified by restarting the phone an
 """
 import hashlib
 import json
-from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
 from brax_snwriter.advanced_records import save_snapshot, serial_text
 from brax_snwriter.app.jobs import JobCancelled
 from brax_snwriter.app.paths import new_record_path
-from brax_snwriter.app.services.meta import enter_meta, leave_meta, monitor_paused, profile_for
+from brax_snwriter.app.services.meta import (enter_meta, leave_meta, monitor_paused, nothing_written,
+                                              nothing_written_on_error, profile_for)
+from brax_snwriter.app.services.selection import selected_device
 from brax_snwriter.discovery import OPERATION_NAMES
 from brax_snwriter.imei import decode_record, inspect_imeis, write_assigned
 from brax_snwriter.modem import ModemSession
@@ -22,6 +23,7 @@ from brax_snwriter.serial_record import _save_exclusive
 from brax_snwriter.session import open_serial
 
 IMPLEMENTED = frozenset({'imei'})
+BLANK_IMEI_RECORD = b'\xff' * 10
 _STAMP = '%Y%m%dT%H%M%SZ'
 BACKUP_STEPS = ('Enter service mode', 'Read identity', 'Save backup', 'Back to normal')
 RESTORE_STEPS = ('Enter service mode', 'Write & read back', 'Restart & verify', 'Back to normal')
@@ -69,6 +71,11 @@ def _fields(snapshot):
         fields += [('imei1', 'imei', 'IMEI · SIM 1', _imei(snapshot, 1)),
                    ('imei2', 'imei', 'IMEI · SIM 2', _imei(snapshot, 2))]
     return fields
+
+
+def snapshot_values(snapshot):
+    """{field: value or None} of a backup, e.g. {'imei1': ..., 'imei2': ...}."""
+    return {field: value for field, _, _, value in _fields(snapshot)}
 
 
 def build_plan(record_id, snapshot, device, include_identity):
@@ -136,6 +143,10 @@ class RecordsService:
     def latest_identity(self, serial):
         return next((r for r in self.list() if r['serial'] == serial), None)
 
+    def identity_values(self, record_id):
+        """{field: value or None} of a verified backup."""
+        return snapshot_values(self._load(record_id))
+
     @staticmethod
     def _read(folder):
         """(snapshot or None, checksum verified)."""
@@ -190,16 +201,19 @@ class RecordsService:
         return build_plan(record_id, self._load(record_id), device, include_identity)
 
     def restore(self, ctx, plan, legal_ack, expected_serial=None):
-        """Mutating: write the reviewed IMEIs, then restart and verify they persisted."""
+        """Mutating: write the reviewed IMEIs, then restart and verify they persisted.
+
+        Refusals before the first write raise NothingWritten, so they leave no recovery lock.
+        """
         if plan['needs_legal_ack'] and not legal_ack:
-            raise ValueError('Copying identity from another phone needs the legal acknowledgment. Nothing was written.')
+            raise nothing_written('Copying identity from another phone needs the legal acknowledgment')
         device = plan['device']
         if expected_serial and expected_serial != device['serial']:
-            raise ValueError('A different phone is selected than the one reviewed. Review again; nothing was written.')
+            raise nothing_written('A different phone is selected than the one reviewed. Review again')
         if not plan['restore']:
-            return {'restored': [], 'written': False, 'verified': False,
-                    'message': 'Nothing to restore: every value in this backup is left out.'}
-        _require_support(device)
+            raise nothing_written('Nothing to restore: every value in this backup is left out for this phone')
+        with nothing_written_on_error():
+            _require_support(device)
         if ctx.cancelled:
             return {'cancelled': True, 'restored': [], 'written': False}
         profile = profile_for(device)
@@ -207,11 +221,12 @@ class RecordsService:
         serial = device['serial']
         imeis = [item['value'] for item in plan['restore'] if item['field'] in ('imei1', 'imei2')]
         ctx.step(RESTORE_STEPS[0])
-        port = enter_meta(ctx, device, profile, adb)['port']
+        with nothing_written_on_error():
+            port = enter_meta(ctx, device, profile, adb)['port']
         ctx.step(RESTORE_STEPS[1])
         with open_serial(port) as stream:
             modem = ModemSession(stream, timeout=20)
-            _, _, values = inspect_imeis(modem, serial)
+            _, records, values = inspect_imeis(modem, serial)
             current = [values[i].get('imei') for i in range(1, len(imeis) + 1)]
             written = current != imeis
             if ctx.cancelled:
@@ -220,12 +235,14 @@ class RecordsService:
                 session_dir = new_record_path(self._root / 'restore-sessions')
                 session_dir.mkdir(parents=True)
                 ctx.record_dir = session_dir
+                blank_slots = [i for i in range(1, len(imeis) + 1) if records[i] == BLANK_IMEI_RECORD]
                 _save_exclusive(session_dir / 'review.json', json.dumps({
                     'record_id': plan['record_id'], 'backup_serial': plan['backup_serial'], 'target_serial': serial,
                     'include_identity': plan['include_identity'], 'legal_ack': bool(legal_ack),
-                    'restore': plan['restore']}).encode())
-                blank = any(not values[i]['valid'] for i in range(1, len(imeis) + 1))
-                write_assigned(modem, serial, imeis, session_dir / 'imei', initialize_blank=blank)
+                    'restore': plan['restore'], 'initialize_blank': blank_slots}).encode())
+                for slot in blank_slots:
+                    ctx.log({'msg': f'Initialising empty IMEI record for SIM {slot}', 'level': 'warn'})
+                write_assigned(modem, serial, imeis, session_dir / 'imei', initialize_blank=bool(blank_slots))
                 ctx.log({'msg': 'IMEIs written and read back', 'level': 'ok'})
         if written is None:  # cancelled after entering META, before any write
             leave_meta(ctx, port, device, profile, adb)
@@ -234,7 +251,7 @@ class RecordsService:
             ctx.log({'msg': 'The phone already has these IMEIs; nothing was written', 'level': 'ok'})
             ctx.step(RESTORE_STEPS[3])
             normal = leave_meta(ctx, port, device, profile, adb)
-            return {'restored': imeis, 'written': False, 'verified': True,
+            return {'restored': imeis, 'written': False, 'verified': True, 'initialized_blank': [],
                     'normal_confirmed': normal['normal_confirmed'],
                     'message': 'The phone already has the IMEIs from this backup. Nothing was written.'}
         ctx.step(RESTORE_STEPS[2])
@@ -250,29 +267,27 @@ class RecordsService:
         ctx.step(RESTORE_STEPS[3])
         normal = leave_meta(ctx, port, device, profile, adb)
         return {'restored': imeis, 'written': True, 'verified': True, 'backup': str(ctx.record_dir),
+                'initialized_blank': blank_slots,
                 'normal_confirmed': normal['normal_confirmed'],
                 'message': 'IMEIs restored and verified after a restart.'}
-
-
-def _selected(monitor):
-    selected = monitor.selected() if monitor else None
-    return asdict(selected) if selected else None
 
 
 def job_kinds(service, monitor):
     """Registry entries for records.backup (read-only) and records.restore (mutating).
 
     Restore params: record_id, include_identity, legal_ack and optionally serial (the reviewed
-    phone). The plan is computed again inside the job from the backup on disk.
+    phone). The plan is computed again inside the job from the backup on disk; a plan that cannot
+    be made refuses with NothingWritten.
     """
     def backup(ctx, params):
-        device = _selected(monitor)
+        device = selected_device(monitor)
         with monitor_paused(monitor):
             return service.backup_identity(ctx, device)
 
     def restore(ctx, params):
-        device = _selected(monitor)
-        plan = service.restore_plan(params.get('record_id'), device, bool(params.get('include_identity')))
+        device = selected_device(monitor)
+        with nothing_written_on_error():
+            plan = service.restore_plan(params.get('record_id'), device, bool(params.get('include_identity')))
         with monitor_paused(monitor):
             return service.restore(ctx, plan, bool(params.get('legal_ack')), expected_serial=params.get('serial'))
 

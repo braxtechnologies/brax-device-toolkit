@@ -1,0 +1,418 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from brax_snwriter import profiles
+from brax_snwriter.advanced_records import save_snapshot
+from brax_snwriter.app.devices import DeviceSnapshot
+from brax_snwriter.app.jobs import NothingWritten
+from brax_snwriter.app.services import identity as identity_module
+from brax_snwriter.app.services import meta
+from brax_snwriter.app.services.identity import IdentityService, job_kinds
+from brax_snwriter.app.services.records import RecordsService
+from brax_snwriter.imei import decode_record, encode_record
+
+IMEI1, IMEI2 = '490154203237518', '356938035643809'
+OTHER1 = '352099001761481'
+SERIAL, NEW_SERIAL = 'BX3UTPHONE000001', 'BX3UTPHONE000009'
+BLANK = b'\xff' * 10
+BT, WIFI = '4C:5E:0C:A1:27:9E', '4C:5E:0C:A1:27:9F'
+
+
+def ut_device(serial=SERIAL, **extra):
+    device = {'serial': serial, 'mode': 'normal', 'model': 'BraX3', 'os_family': 'ubuntu-touch',
+              'fingerprint': profiles.UBUNTU_TOUCH.fingerprint, 'profile': 'ubuntu-touch',
+              'supported': True, 'unsupported_reason': None, 'usb_location': '1-2', 'port': None}
+    device.update(extra)
+    return device
+
+
+def baseos_device():
+    # BaseOS is not supported in this beta; flagged supported here to exercise the serial/MAC branches.
+    return ut_device(os_family='baseos', fingerprint=profiles.BASEOS.fingerprint, profile='baseos')
+
+
+def imei_records(first=IMEI1, second=IMEI2):
+    records = {i: BLANK for i in range(1, 11)}
+    records[1] = encode_record(first) if first else BLANK
+    records[2] = encode_record(second) if second else BLANK
+    return records
+
+
+def values_of(records):
+    values = {}
+    for i, data in records.items():
+        try:
+            values[i] = {'imei': decode_record(data), 'valid': True}
+        except ValueError as exc:
+            values[i] = {'valid': False, 'reason': str(exc)}
+    return values
+
+
+def snapshot(serial=SERIAL, first=IMEI1, second=IMEI2):
+    return {'serial': serial, 'fingerprint': profiles.UBUNTU_TOUCH.fingerprint, 'profile': 'ubuntu-touch',
+            'imeis': {str(i): data.hex() for i, data in imei_records(first, second).items()}}
+
+
+class FakeCtx:
+    def __init__(self):
+        self.steps, self.logs, self.record_dir, self.cancelled = [], [], None, False
+
+    def step(self, name):
+        self.steps.append(name)
+
+    def log(self, entry):
+        self.logs.append(entry)
+
+    def progress(self, done, total):
+        pass
+
+
+class FakeMetaSession:
+    def __init__(self, fakes):
+        self._fakes = fakes
+
+    def property(self, name):
+        self._fakes.calls.append('probe')
+        return {'ro.vendor.serialno': self._fakes.phone_serial,
+                'ro.build.fingerprint': self._fakes.fingerprint}[name]
+
+    def read_record(self, lid, record=1):
+        data = bytearray(1024)
+        data[116:116 + len(self._fakes.phone_serial)] = self._fakes.phone_serial.encode()
+        return bytes(data)
+
+
+class EngineFakes:
+    """Patches the phone-facing calls of the identity module and records their order."""
+
+    def __init__(self, test, reads, fingerprint=profiles.UBUNTU_TOUCH.fingerprint, phone_serial=SERIAL):
+        self.reads = list(reads)
+        self.fingerprint, self.phone_serial = fingerprint, phone_serial
+        self.calls, self.writes = [], []
+        mac = mock.Mock()
+        mac.capture.side_effect = lambda session, serial: self.calls.append('mac.capture') or {'records': {}}
+        mac.addresses.return_value = {'bluetooth': BT, 'wifi': WIFI}
+        mac.plan.side_effect = lambda snap, changes: {'changes': changes}
+        mac.write_reviewed.side_effect = lambda *a: self.calls.append('mac.write_reviewed') or 'mac'
+        mac.parse_address.side_effect = identity_module.mac_records.parse_address
+        patches = {
+            'enter_meta': mock.patch.object(identity_module, 'enter_meta', side_effect=self._enter),
+            'leave_meta': mock.patch.object(identity_module, 'leave_meta', side_effect=self._leave),
+            'open_serial': mock.patch.object(identity_module, 'open_serial', side_effect=lambda port: mock.MagicMock()),
+            'ModemSession': mock.patch.object(identity_module, 'ModemSession'),
+            'MetaSession': mock.patch.object(identity_module, 'MetaSession', side_effect=lambda s: FakeMetaSession(self)),
+            'inspect_imeis': mock.patch.object(identity_module, 'inspect_imeis', side_effect=self._inspect),
+            'write_assigned': mock.patch.object(identity_module, 'write_assigned', side_effect=self._write),
+            'probe_identity': mock.patch.object(identity_module, 'probe_identity', side_effect=self._probe),
+            'change_serial': mock.patch.object(identity_module, 'change_serial', side_effect=self._change_serial),
+            'mac_records': mock.patch.object(identity_module, 'mac_records', mac),
+        }
+        self.mocks = {}
+        for name, patcher in patches.items():
+            self.mocks[name] = patcher.start()
+            test.addCleanup(patcher.stop)
+
+    def _enter(self, ctx, device, profile, adb, operation='imei'):
+        self.calls.append('enter_meta')
+        return {'port': '/dev/ttyACM0', 'usb_location': '1-2'}
+
+    def _leave(self, ctx, port, device, profile, adb, expected_after=None):
+        self.calls.append('leave_meta')
+        return {'state': 'meta_exited', 'normal_confirmed': bool(profile.adb)}
+
+    def _inspect(self, session, serial):
+        self.calls.append('inspect_imeis')
+        records = self.reads.pop(0)
+        return {'serial': serial}, records, values_of(records)
+
+    def _probe(self, port, serial):
+        self.calls.append('probe_identity')
+        return {'serial': serial, 'serial_field': self.phone_serial}
+
+    def _write(self, session, serial, imeis, directory, initialize_blank=False):
+        self.calls.append('write_assigned')
+        self.writes.append((serial, list(imeis), Path(directory), initialize_blank))
+        Path(directory).mkdir(parents=True)
+        return {'status': 'assigned_values_written_and_read_back'}
+
+    def _change_serial(self, session, expected, replacement, directory, initialize_blank=False):
+        self.calls.append('change_serial')
+        self.phone_serial = replacement
+        return {'status': 'written'}
+
+
+class IdentityTestBase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.service = IdentityService(self.root, lambda: None, records=RecordsService(self.root))
+
+    def save_backup(self, snap=None, name='20261130T180200Z-aaaaaaaaaaaa'):
+        save_snapshot(snap or snapshot(), self.root / 'snapshots' / name)
+        return name
+
+    def prepare(self, device=None, reads=None, **fakes):
+        self.fakes = EngineFakes(self, reads if reads is not None else [imei_records(None, IMEI2)], **fakes)
+        return self.service.prepare(FakeCtx(), device or ut_device())
+
+
+class ReviewTests(IdentityTestBase):
+    def test_review_prefills_and_flags_difference(self):
+        record = self.save_backup()
+        prepared = self.prepare()
+        self.assertEqual(prepared['backup']['id'], record)
+        self.assertEqual(prepared['backup']['values'], {'imei1': IMEI1, 'imei2': IMEI2})
+        self.assertEqual(prepared['current']['imei1'], None)
+        self.assertEqual(prepared['current']['imei2'], IMEI2)
+        self.assertEqual(prepared['empty_imei_slots'], [1])
+        self.assertEqual(prepared['port'], '/dev/ttyACM0')
+
+        same = self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared)
+        self.assertEqual(same['errors'], {})
+        self.assertEqual(same['differs_from_backup'], [])
+        self.assertFalse(same['needs_legal_ack'])
+        self.assertEqual([(c['field'], c['from'], c['to']) for c in same['changes']], [('imei1', None, IMEI1)])
+        self.assertEqual(same['changes'][0]['label'], 'Initialise empty IMEI record for SIM 1')
+        self.assertEqual(same['initialize_blank'], [1])
+
+        other = self.service.review({'imei1': OTHER1, 'imei2': IMEI2}, prepared)
+        self.assertEqual(other['differs_from_backup'], ['imei1'])
+        self.assertTrue(other['needs_legal_ack'])
+
+    def test_review_without_backup_needs_ack_when_an_imei_changes(self):
+        prepared = self.prepare(reads=[imei_records()])
+        self.assertIsNone(prepared['backup'])
+        unchanged = self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared)
+        self.assertEqual((unchanged['changes'], unchanged['needs_legal_ack']), ([], False))
+        changed = self.service.review({'imei1': OTHER1, 'imei2': IMEI2}, prepared)
+        self.assertTrue(changed['needs_legal_ack'])
+
+    def test_review_rejects_duplicate_imeis(self):
+        prepared = self.prepare()
+        reviewed = self.service.review({'imei1': IMEI2, 'imei2': IMEI2}, prepared)
+        self.assertIn('distinct', reviewed['errors']['imei2'])
+        self.assertNotIn('imei2', [c['field'] for c in reviewed['changes']])
+
+    def test_review_rejects_invalid_imei(self):
+        prepared = self.prepare()
+        reviewed = self.service.review({'imei1': '490154203237519', 'imei2': ''}, prepared)
+        self.assertEqual(set(reviewed['errors']), {'imei1', 'imei2'})
+        self.assertEqual(reviewed['changes'], [])
+
+    def test_review_hides_fields_not_in_profile(self):
+        prepared = self.prepare()
+        self.assertEqual(prepared['fields'], ['imei1', 'imei2'])
+        reviewed = self.service.review({'imei1': IMEI1, 'imei2': IMEI2, 'serial': 'bad', 'bluetooth': 'zz',
+                                        'wifi': WIFI}, prepared)
+        self.assertEqual(reviewed['errors'], {})
+        self.assertEqual(set(reviewed['values']), {'imei1', 'imei2'})
+        self.assertTrue(all(c['field'] in ('imei1', 'imei2') for c in reviewed['changes']))
+
+
+class PrepareTests(IdentityTestBase):
+    def test_prepare_refuses_unsupported_profile(self):
+        fakes = EngineFakes(self, [])
+        unsupported = ut_device(os_family='baseos', fingerprint=profiles.BASEOS.fingerprint, profile='baseos',
+                                supported=False, unsupported_reason='BaseOS is not supported in this beta')
+        with self.assertRaisesRegex(ValueError, 'BaseOS is not supported'):
+            self.service.prepare(FakeCtx(), unsupported)
+        iode = ut_device(os_family='iodeos', fingerprint=profiles.IODEOS.fingerprint, profile='iodeos')
+        with self.assertRaisesRegex(ValueError, 'IMEI service is not yet verified on iodéOS'):
+            self.service.prepare(FakeCtx(), iode)
+        fakes.mocks['enter_meta'].assert_not_called()
+        self.assertIsNone(self.service.prepared())
+
+    def test_support_reason_for_iodeos(self):
+        iode = ut_device(os_family='iodeos', fingerprint=profiles.IODEOS.fingerprint, profile='iodeos')
+        status = self.service.status(iode)
+        self.assertFalse(status['supported'])
+        self.assertEqual(status['reason'], 'IMEI service is not yet verified on iodéOS.')
+        self.assertTrue(self.service.status(ut_device())['restart_needed'])
+
+    def test_prepare_refuses_unsupported_stored_imei_format(self):
+        records = imei_records()
+        records[2] = b'\x00' * 10
+        fakes = EngineFakes(self, [records])
+        with self.assertRaisesRegex(ValueError, 'SIM 2 stored IMEI has an unsupported format'):
+            self.service.prepare(FakeCtx(), ut_device())
+        self.assertEqual(fakes.writes, [])
+
+
+class WriteTests(IdentityTestBase):
+    def test_write_requires_legal_ack_when_differs(self):
+        self.save_backup()
+        prepared = self.prepare()
+        reviewed = self.service.review({'imei1': OTHER1, 'imei2': IMEI2}, prepared)
+        with self.assertRaisesRegex(NothingWritten, 'legal acknowledgment. Nothing was written'):
+            self.service.write(FakeCtx(), prepared, reviewed, False)
+        self.assertEqual(self.fakes.writes, [])
+        self.assertFalse((self.root / 'guided-sessions').exists())
+        result = self.service.write(FakeCtx(), prepared, reviewed, True)
+        self.assertEqual(self.fakes.writes[0][1], [OTHER1, IMEI2])
+        self.assertTrue(result['written'])
+
+    def test_write_initialises_blank_record_with_disclosure(self):
+        self.save_backup()
+        prepared = self.prepare()
+        reviewed = self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared)
+        ctx = FakeCtx()
+        result = self.service.write(ctx, prepared, reviewed, False)
+        serial, imeis, directory, initialize_blank = self.fakes.writes[0]
+        self.assertEqual((serial, imeis, initialize_blank), (SERIAL, [IMEI1, IMEI2], True))
+        self.assertEqual(result['initialized_blank'], [1])
+        init_log = ctx.logs.index({'msg': 'Initialising empty IMEI record for SIM 1', 'level': 'warn'})
+        self.assertGreaterEqual(init_log, 0)
+        session = directory.parent
+        self.assertEqual(session.parent, self.root / 'guided-sessions')
+        self.assertEqual(ctx.record_dir, session)
+        self.assertEqual(json.loads((session / 'session.json').read_text())['values'], {'imei1': IMEI1, 'imei2': IMEI2})
+        written = json.loads((session / 'write-result.json').read_text())
+        self.assertFalse(written['reboot_persistence_verified'])
+        self.assertEqual(ctx.steps, ['Check phone', 'Write & read back'])
+
+    def test_write_calls_engine_in_order(self):
+        prepared = self.prepare(baseos_device(), reads=[imei_records()], fingerprint=profiles.BASEOS.fingerprint)
+        self.assertEqual(prepared['fields'], ['imei1', 'imei2', 'serial', 'bluetooth', 'wifi'])
+        self.assertEqual(prepared['current']['serial'], SERIAL)
+        self.assertEqual(prepared['current']['bluetooth'], BT)
+        reviewed = self.service.review({'imei1': OTHER1, 'imei2': IMEI2, 'serial': NEW_SERIAL,
+                                        'bluetooth': '4C:5E:0C:A1:27:A0', 'wifi': WIFI}, prepared)
+        self.assertEqual(reviewed['errors'], {})
+        self.assertEqual([c['field'] for c in reviewed['changes']], ['imei1', 'serial', 'bluetooth'])
+        self.fakes.calls.clear()
+        with mock.patch.object(identity_module, 'patch_serial', side_effect=lambda *a, **k: b'') as patch:
+            self.service.write(FakeCtx(), prepared, reviewed, True)
+        patch.assert_called_once()
+        order = []
+        for call in self.fakes.calls:
+            if call in ('probe', 'write_assigned', 'mac.write_reviewed', 'change_serial') and call not in order:
+                order.append(call)
+        self.assertEqual(order, ['probe', 'write_assigned', 'mac.write_reviewed', 'change_serial'])
+        self.assertEqual(self.fakes.mocks['mac_records'].plan.call_args.args[1], {'bluetooth': '4C:5E:0C:A1:27:A0'})
+
+    def test_write_refuses_other_phone_on_port(self):
+        prepared = self.prepare()
+        reviewed = self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared)
+        self.fakes.phone_serial = 'BX3UTPHONE000002'
+        with self.assertRaisesRegex(NothingWritten, 'identity/profile changed. Nothing was written'):
+            self.service.write(FakeCtx(), prepared, reviewed, True)
+        self.assertEqual(self.fakes.writes, [])
+
+    def test_write_refuses_without_changes_or_with_errors(self):
+        prepared = self.prepare(reads=[imei_records()])
+        with self.assertRaisesRegex(NothingWritten, 'already has these values'):
+            self.service.write(FakeCtx(), prepared, self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared), True)
+        with self.assertRaisesRegex(NothingWritten, 'not valid'):
+            self.service.write(FakeCtx(), prepared, self.service.review({'imei1': IMEI1, 'imei2': ''}, prepared), True)
+        self.assertEqual(self.fakes.writes, [])
+
+
+class VerifyTests(IdentityTestBase):
+    def written(self):
+        self.save_backup()
+        prepared = self.prepare(reads=[imei_records(None, IMEI2), imei_records()])
+        reviewed = self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared)
+        self.service.write(FakeCtx(), prepared, reviewed, False)
+        return prepared, reviewed
+
+    def test_verify_ubuntu_touch_skips_adb(self):
+        prepared, reviewed = self.written()
+        for name in ('enter_meta', 'leave_meta'):
+            self.fakes.mocks[name].side_effect = getattr(meta, name)  # the real helpers
+        with mock.patch.object(meta, 'check_connection') as check, mock.patch.object(meta, 'boot_meta') as adb_boot, \
+                mock.patch.object(meta, 'boot_meta_from_preloader',
+                                  return_value={'port': '/dev/ttyACM1', 'usb_location': '1-2:1.0'}) as preloader, \
+                mock.patch.object(meta, 'return_normal', return_value={'state': 'meta_exited'}) as normal:
+            ctx = FakeCtx()
+            result = self.service.verify(ctx, prepared, reviewed)
+        check.assert_not_called()
+        adb_boot.assert_not_called()
+        preloader.assert_called_once()
+        self.assertEqual([c.args[0] for c in normal.call_args_list], [None, None])  # no ADB path
+        self.assertEqual([c.args[1] for c in normal.call_args_list], ['/dev/ttyACM0', '/dev/ttyACM1'])
+        self.assertFalse(result['normal_confirmed'])
+        self.assertTrue(result['reboot_persistence_verified'])
+        self.assertTrue(any('Restart the phone now' in e['msg'] for e in ctx.logs))
+        record = Path(result['record'])
+        self.assertTrue((record / 'reboot-verified.json').is_file())
+        self.assertIsNone(self.service.prepared())
+
+    def test_verify_fails_when_values_did_not_persist(self):
+        prepared, reviewed = self.written()
+        self.fakes.reads[:] = [imei_records(None, IMEI2)]
+        with self.assertRaisesRegex(ValueError, 'Persisted IMEI readback differs'):
+            self.service.verify(FakeCtx(), prepared, reviewed)
+
+    def test_verify_meta_timeout_is_nothing_written_and_can_retry(self):
+        prepared, reviewed = self.written()
+        self.fakes.mocks['enter_meta'].side_effect = TimeoutError('no META endpoint within timeout')
+        with self.assertRaises(NothingWritten):
+            self.service.verify(FakeCtx(), prepared, reviewed)
+        self.assertEqual(self.fakes.calls.count('leave_meta'), 1)
+        self.fakes.mocks['enter_meta'].side_effect = self.fakes._enter
+        result = self.service.verify(FakeCtx(), prepared, reviewed)
+        self.assertTrue(result['reboot_persistence_verified'])
+        self.assertEqual(self.fakes.calls.count('leave_meta'), 2)  # not left twice before the re-entry
+
+    def test_verify_refuses_values_other_than_written(self):
+        prepared, _ = self.written()
+        other = self.service.review({'imei1': OTHER1, 'imei2': IMEI2}, prepared)
+        with self.assertRaisesRegex(NothingWritten, 'differ from the ones written'):
+            self.service.verify(FakeCtx(), prepared, other)
+
+
+class JobKindTests(IdentityTestBase):
+    def monitor(self, device):
+        monitor = mock.Mock()
+        monitor.selected.return_value = DeviceSnapshot(**device)
+        return monitor
+
+    def test_kinds_and_mutating_flags(self):
+        kinds = job_kinds(self.service, self.monitor(ut_device()))
+        self.assertEqual({k: m for k, (_, m) in kinds.items()},
+                         {'identity.prepare': False, 'identity.write': True, 'identity.verify': True})
+
+    def test_real_services_register_identity_jobs(self):
+        from brax_snwriter.app.bus import EventBus
+        from brax_snwriter.app.services_factory import build_real
+        services = build_real(EventBus(), self.root)
+        self.assertIsInstance(services.identity, IdentityService)
+        self.assertEqual({k: m for k, (_, m) in services.registry.items() if k.startswith('identity.')},
+                         {'identity.prepare': False, 'identity.write': True, 'identity.verify': True})
+
+    def test_jobs_use_server_side_prepare_and_typed_confirmation(self):
+        self.save_backup()
+        EngineFakes(self, [imei_records(None, IMEI2)])
+        monitor = self.monitor(ut_device())
+        kinds = job_kinds(self.service, monitor)
+        write = kinds['identity.write'][0]
+        with self.assertRaisesRegex(NothingWritten, 'Prepare'):
+            write(FakeCtx(), {'values': {'imei1': IMEI1, 'imei2': IMEI2}, 'confirm': 'WRITE'})
+        kinds['identity.prepare'][0](FakeCtx(), {})
+        monitor.pause.assert_called_once()
+        monitor.resume.assert_called_once()
+        params = {'values': {'imei1': IMEI1, 'imei2': IMEI2}, 'legal_ack': False,
+                  'prepared': {'port': '/dev/evil', 'device': ut_device('BX3UTPHONE000002')}}
+        with self.assertRaisesRegex(NothingWritten, 'WRITE'):
+            write(FakeCtx(), params)
+        result = write(FakeCtx(), dict(params, confirm='WRITE'))
+        self.assertTrue(result['written'])
+        self.assertEqual(identity_module.open_serial.call_args.args[0], '/dev/ttyACM0')
+
+    def test_verify_job_refuses_without_legal_ack(self):
+        self.save_backup()
+        EngineFakes(self, [imei_records(None, IMEI2)])
+        kinds = job_kinds(self.service, self.monitor(ut_device()))
+        kinds['identity.prepare'][0](FakeCtx(), {})
+        values = {'imei1': OTHER1, 'imei2': IMEI2}
+        kinds['identity.write'][0](FakeCtx(), {'values': values, 'legal_ack': True, 'confirm': 'WRITE'})
+        with self.assertRaisesRegex(NothingWritten, 'legal acknowledgment'):
+            kinds['identity.verify'][0](FakeCtx(), {'values': values, 'confirm': 'WRITE'})
+
+
+if __name__ == '__main__':
+    unittest.main()

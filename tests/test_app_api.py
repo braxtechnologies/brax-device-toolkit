@@ -150,11 +150,62 @@ class AppApiTests(unittest.TestCase):
             self.api.records_restore_plan('20261130T180200Z-mock00000001', False)  # iodéOS selected
         self.assertEqual(ctx.exception.code, 'restore_refused')
 
+    def test_identity_status_follows_selected_device(self):
+        status = self.api.identity_status()
+        self.assertFalse(status['supported'])
+        self.assertEqual(status['reason'], 'IMEI service is not yet verified on iodéOS.')
+        self.assertIsNone(status['prepared'])
+        self.api.select_device('BX3TEST000000002')
+        status = self.api.identity_status()
+        self.assertEqual((status['supported'], status['fields'], status['restart_needed']),
+                         (True, ['imei1', 'imei2'], True))
+
+    def test_identity_review_needs_prepare(self):
+        with self.assertRaises(ApiError) as ctx:
+            self.api.identity_review({'imei1': '490154203237518'})
+        self.assertEqual(ctx.exception.code, 'not_prepared')
+
+    def test_mock_identity_flow_with_legal_ack(self):
+        self.api.select_device('BX3TEST000000002')
+        self.api.start_job('identity.prepare', {})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        prepared = self.api.identity_status()['prepared']
+        self.assertEqual(prepared['backup']['values']['imei1'], '490154203237518')
+        values = {'imei1': '352099001761481', 'imei2': '356938035643809'}
+        reviewed = self.api.identity_review(values)
+        self.assertTrue(reviewed['needs_legal_ack'])
+        self.assertEqual(reviewed['initialize_blank'], [1])
+        self.api.start_job('identity.write', {'values': values, 'legal_ack': False, 'confirm': 'WRITE'})
+        job = self.wait_job()
+        self.assertEqual(job['state'], 'failed')
+        self.assertTrue(job['nothing_written'])
+        self.assertIn('Nothing was written', job['error'])
+        self.assertIsNone(self.api.get_state()['recovery'])
+        self.api.start_job('identity.write', {'values': values, 'legal_ack': True, 'confirm': 'WRITE'})
+        job = self.wait_job()
+        self.assertEqual((job['state'], job['result']['initialized_blank']), ('done', [1]))
+        self.assertEqual(self.api.identity_status()['written']['values'], values)
+        self.api.start_job('identity.verify', {'values': values, 'legal_ack': True, 'confirm': 'WRITE'})
+        job = self.wait_job()
+        self.assertEqual(job['state'], 'done')
+        self.assertFalse(job['result']['normal_confirmed'])
+        self.assertIsNone(self.api.get_state()['recovery'])
+        self.assertIsNone(self.api.identity_status()['prepared'])
+
+    def test_mock_restore_refusal_leaves_no_recovery_lock(self):
+        self.api.select_device('BX3TEST000000002')
+        other = next(r['id'] for r in self.api.records_list() if r['serial'] != 'BX3TEST000000002')
+        self.api.start_job('records.restore', {'record_id': other, 'include_identity': False})
+        job = self.wait_job()
+        self.assertEqual((job['state'], job['recovery_required']), ('failed', False))
+        self.assertIn('Nothing was written', job['error'])
+        self.assertIsNone(self.api.get_state()['recovery'])
+
     def test_public_surface(self):
         public = {n for n in dir(self.api) if not n.startswith('_')}
         self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job', 'clear_recovery',
-                                  'identity_review', 'records_list', 'records_restore_plan', 'records_support',
-                                  'open_folder', 'activity'})
+                                  'identity_status', 'identity_review', 'records_list', 'records_restore_plan',
+                                  'records_support', 'open_folder', 'activity'})
 
 
 if __name__ == '__main__':
