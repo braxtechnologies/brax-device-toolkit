@@ -4,6 +4,7 @@ These wrap the engine's verified transitions (device_connection) and only report
 job context; they never write a record.
 """
 import threading
+import time
 from contextlib import contextmanager
 
 from brax_snwriter import platform_support, profiles
@@ -103,13 +104,18 @@ def nothing_written_on_error():
         raise nothing_written(exc) from exc
 
 
+# How long the preloader is watched for (boot_meta_from_preloader's timeout); the prompts count down to it.
+META_WINDOW = 120
+
+
 def enter_meta(ctx, device, profile, adb, operation='imei', *, restarter=None):
     """Boots the phone into META and verifies its identity. Returns {'port', 'usb_location'}.
 
-    Without ADB in the profile (Ubuntu Touch) the phone enters META only while it starts. If it is
-    reachable over ADB anyway (developer mode), it is restarted automatically once its screen is
-    unlocked (services/restart); otherwise, or if that restart is not confirmed, the user is asked to
-    restart it by hand. A cancel while waiting for the unlock raises JobCancelled before any restart.
+    Without ADB in the profile (Ubuntu Touch) the phone enters META only while it starts, so the
+    preloader is watched for META_WINDOW seconds while the phone restarts. If it is reachable over ADB
+    anyway (developer mode), it is restarted automatically once its screen is unlocked
+    (services/restart); otherwise, or if that restart does not happen, the user is asked to restart it
+    by hand. A Power restart is caught at any time during the watch.
     """
     serial = device['serial']
     report = _reporter(ctx)
@@ -126,15 +132,15 @@ def enter_meta(ctx, device, profile, adb, operation='imei', *, restarter=None):
         if not location:
             raise ValueError('The USB port of this phone is not known. Unplug it, plug it in again and retry.')
         restarter = restarter or restart.AutoRestart()
-        if restarter.ready(ctx, device, adb, unlock_timeout=restart.UNLOCK_TIMEOUT):
+        if restarter.applies(device, adb):
             result = _boot_with_auto_restart(ctx, device, profile, adb, location, report, restarter)
         else:
-            if ctx.cancelled:
-                raise JobCancelled()
             ctx.log({'msg': _manual_restart_text(profile), 'level': 'warn'})
-            ctx.awaiting_restart(True)  # the screens show the restart hint and countdown from this flag
+            # the screens show the restart hint and count down to the deadline
+            ctx.awaiting_restart(True, deadline=time.time() + META_WINDOW)
             try:
-                result = boot_meta_from_preloader(serial, location, report=report, profile=profile)
+                result = boot_meta_from_preloader(serial, location, timeout=META_WINDOW, report=report,
+                                                  profile=profile)
             finally:
                 ctx.awaiting_restart(False)
     return {'port': result['port'], 'usb_location': usb_device_location(result['usb_location'])}
@@ -147,12 +153,14 @@ def _manual_restart_text(profile):
 def _boot_with_auto_restart(ctx, device, profile, adb, location, report, restarter):
     """Watches for the preloader and, once the watch has started, restarts the phone from a helper thread.
 
-    The restart goes only to the selected serial and never after a cancel or once the preloader was seen
-    or the watch ended. If it is not confirmed, the manual prompt is raised while the watch goes on.
+    The helper waits for the screen to be unlocked (at most UNLOCK_TIMEOUT, within the watch), then
+    restarts the phone; a Power restart meanwhile is caught by the watch. The restart goes only to the
+    selected serial and never after a cancel, once the preloader was seen or after the watch ended. If
+    the phone does not restart, the manual prompt is shown for the rest of the watch.
     """
     serial = device['serial']
     lock = threading.Lock()
-    stop = threading.Event()
+    stop = threading.Event()   # set once the preloader is seen and when the watch ends
     state = {'seen': False, 'waiting': False}
     helpers = []
 
@@ -166,33 +174,38 @@ def _boot_with_auto_restart(ctx, device, profile, adb, location, report, restart
                 return True
         return restarter.adb_gone(adb, serial)
 
-    def restart_phone():
-        if restarter.auto_restart(ctx, device, adb, gone=gone, unlock_timeout=restart.RELOCK_TIMEOUT,
-                                  confirm_timeout=restart.CONFIRM_TIMEOUT, may_reboot=may_reboot, stop=stop):
+    def restart_phone(ends, deadline):
+        left = ends - time.monotonic()
+        if restarter.wait_unlocked(ctx, adb, serial, restart.unlock_time(left), stop=stop, deadline=deadline) \
+                and restarter.restart(ctx, device, adb, gone=gone, confirm_timeout=restart.CONFIRM_TIMEOUT,
+                                      may_reboot=may_reboot, stop=stop):
             return
         with lock:
             if ctx.cancelled or stop.is_set() or state['seen']:
                 return
             state['waiting'] = True
             ctx.log({'msg': _manual_restart_text(profile), 'level': 'warn'})
-            ctx.awaiting_restart(True)
+            ctx.awaiting_restart(True, deadline=deadline)
 
     def watched(event):
         if event.get('state') == 'waiting_for_restart':
-            if not helpers:  # the watch has started: now the restart can be sent
-                thread = threading.Thread(target=restart_phone, name='meta-auto-restart', daemon=True)
+            if not helpers:  # the watch has started: a Power restart is caught from now on
+                ends = time.monotonic() + META_WINDOW
+                thread = threading.Thread(target=restart_phone, args=(ends, time.time() + META_WINDOW),
+                                          name='meta-auto-restart', daemon=True)
                 helpers.append(thread)
                 thread.start()
         else:
             with lock:  # the preloader (or META) answered: never prompt or restart from here on
                 state['seen'] = True
+                stop.set()
                 if state['waiting']:
                     state['waiting'] = False
                     ctx.awaiting_restart(False)
         report(event)
 
     try:
-        return boot_meta_from_preloader(serial, location, report=watched, profile=profile)
+        return boot_meta_from_preloader(serial, location, timeout=META_WINDOW, report=watched, profile=profile)
     finally:
         stop.set()
         for thread in helpers:

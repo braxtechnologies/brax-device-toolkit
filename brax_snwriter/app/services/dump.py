@@ -39,6 +39,7 @@ TITLE = 'Factory partitions backup'
 DUMP_STEPS = ('Prepare SP Flash Tool', 'Restart to download mode', 'Read partitions', 'Verify & save',
               'Back to normal')
 REBOOT_DELAY = 10       # seconds after the tool starts before `adb reboot` (ready after ~6 s; slower PCs)
+CONNECT_TIMEOUT = 180   # seconds SP Flash Tool waits for the phone in download mode (the prompts count down)
 BOOT_TIMEOUT = 180      # seconds to wait for the phone to finish starting again
 BOOT_POLL = 3
 ADB_TIMEOUT = 15
@@ -232,13 +233,11 @@ class DumpService:
         ctx.step(DUMP_STEPS[1])
         auto = None
         if not adb:
-            # Ubuntu Touch with ADB on restarts by itself once its screen is unlocked; wait for that
-            # before the tool starts, so the tool's connect timeout is not spent on it.
+            # Ubuntu Touch with ADB on restarts by itself once its screen is unlocked. The tool starts
+            # first, so a Power restart while the job waits for the unlock is caught as well.
             ut_adb = self._adb_path()
-            if self._restarter.ready(ctx, device, ut_adb, unlock_timeout=restart.UNLOCK_TIMEOUT):
+            if self._restarter.applies(device, ut_adb):
                 auto = (device, ut_adb)
-            if ctx.cancelled:
-                raise JobCancelled()
         self._read(ctx, tool, config_path, out_dir, log_dir, package['flash_xml'], profile, adb, serial, sizes,
                    auto)
 
@@ -289,7 +288,9 @@ class DumpService:
         # late reboot failure can never ask for a manual restart once the readback has started.
         lock = threading.Lock()
         stop = threading.Event()
+        halt = threading.Event()   # the automatic restart stops: the read started, or the tool ended
         timer = []
+        window = {}                # when the tool's connect timeout ends: 'ends' (monotonic), 'deadline' (epoch)
 
         def reading():
             """The tool has the phone (connected or reading): never ask for a restart from here on."""
@@ -297,6 +298,7 @@ class DumpService:
                 if state['reading']:
                     return
                 state['reading'] = True
+                halt.set()
                 if state['waiting']:
                     state['waiting'] = False
                     ctx.awaiting_restart(False)
@@ -346,13 +348,13 @@ class DumpService:
                     return
                 state['waiting'] = True
                 ctx.log({'msg': f'adb reboot failed. {MANUAL_RESTART}', 'level': 'warn'})
-                ctx.awaiting_restart(True)
+                ctx.awaiting_restart(True, deadline=window.get('deadline'))
 
         def auto_restart_later():
-            """Ubuntu Touch with ADB: the session restart, else the manual prompt (never once reading)."""
-            if stop.wait(self._reboot_delay):
-                return
+            """Ubuntu Touch with ADB: the session restart once unlocked, else the manual prompt for the rest
+            of the tool's window. Never once reading, after the tool ended or after a cancel."""
             device, ut_adb = auto
+            deadline = window['deadline']
 
             def may_reboot():
                 with lock:
@@ -367,9 +369,16 @@ class DumpService:
                         return True
                 return self._restarter.adb_gone(ut_adb, serial)
 
-            if self._restarter.auto_restart(ctx, device, ut_adb, gone=gone, unlock_timeout=restart.RELOCK_TIMEOUT,
-                                            confirm_timeout=restart.CONFIRM_TIMEOUT, may_reboot=may_reboot,
-                                            stop=stop):
+            left = window['ends'] - time.monotonic()
+            ok = self._restarter.wait_unlocked(ctx, ut_adb, serial,
+                                               restart.unlock_time(left, reserve=self._reboot_delay),
+                                               stop=halt, deadline=deadline)
+            # The tool needs a few seconds after its start before it can catch the phone.
+            if ok and not halt.wait(max(0.0, window['started'] + self._reboot_delay - time.monotonic())):
+                ok = self._restarter.restart(ctx, device, ut_adb, gone=gone,
+                                             confirm_timeout=restart.CONFIRM_TIMEOUT, may_reboot=may_reboot,
+                                             stop=halt)
+            if ok:
                 return
             with lock:
                 if ctx.cancelled or stop.is_set() or state['reading']:
@@ -377,9 +386,13 @@ class DumpService:
                 state['waiting'] = True
                 ctx.restart_requested()
                 ctx.log({'msg': MANUAL_RESTART, 'level': 'warn'})
-                ctx.awaiting_restart(True)
+                ctx.awaiting_restart(True, deadline=deadline)
 
         def on_started():
+            now = time.monotonic()
+            # on_started comes right after the tool's own start: a second earlier is kept as a margin.
+            window.update(started=now, ends=now + CONNECT_TIMEOUT - 1,
+                          deadline=time.time() + CONNECT_TIMEOUT - 1)
             if adb or auto:
                 target = reboot_later if adb else auto_restart_later
                 thread = threading.Thread(target=target, name='dump-reboot', daemon=True)
@@ -390,11 +403,12 @@ class DumpService:
                     state['restart_asked'] = state['waiting'] = True
                     ctx.restart_requested()
                     ctx.log({'msg': MANUAL_RESTART, 'level': 'warn'})
-                    ctx.awaiting_restart(True)
+                    ctx.awaiting_restart(True, deadline=window['deadline'])
 
         def finish():
             """Stops the reboot thread and waits for it, so the restart state below is final."""
             stop.set()
+            halt.set()
             for thread in timer:
                 thread.join(timeout=ADB_TIMEOUT + 1)
 
@@ -412,7 +426,7 @@ class DumpService:
                 spflash_dump.run_dump(tool, config_path, out_dir=out_dir, flash_xml=flash_xml, log_dir=log_dir,
                                       on_progress=on_progress, on_partition_done=on_partition_done,
                                       should_cancel=lambda: ctx.cancelled, on_started=on_started,
-                                      on_connected=reading, on_line=on_line)
+                                      on_connected=reading, on_line=on_line, connect_timeout=CONNECT_TIMEOUT)
             except spflash_dump.DumpCancelled:
                 finish()
                 if restart_requested():

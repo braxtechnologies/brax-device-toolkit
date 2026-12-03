@@ -79,7 +79,7 @@ class FakeCtx:
     def progress(self, done, total, log=True):
         pass
 
-    def awaiting_restart(self, waiting):
+    def awaiting_restart(self, waiting, deadline=None):
         self.restart_flags.append(waiting)
 
 

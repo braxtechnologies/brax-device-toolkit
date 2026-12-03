@@ -315,10 +315,7 @@ class RecordsService:
         imeis = [item['value'] for item in plan['restore'] if item['field'] in ('imei1', 'imei2')]
         ctx.step(RESTORE_STEPS[0])
         with nothing_written_on_error():
-            try:
-                port = enter_meta(ctx, device, profile, adb)['port']
-            except JobCancelled:  # cancelled while waiting for the phone's unlock: it was not restarted
-                return {'cancelled': True, 'restored': [], 'written': False}
+            port = enter_meta(ctx, device, profile, adb)['port']
         ctx.step(RESTORE_STEPS[1])
         with open_serial(port) as stream:
             modem = ModemSession(stream, timeout=20)
