@@ -94,7 +94,7 @@ class MockJobs:
             with self._lock:
                 self._job['progress'] = step / 4
             self._publish()
-        self._finish('succeeded', f'Finished {kind}', 'info')
+        self._finish('done', f'Finished {kind}', 'ok')
 
     def _finish(self, state, msg, level):
         with self._lock:

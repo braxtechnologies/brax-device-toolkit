@@ -1,5 +1,5 @@
 // Activity log drawer (ActivityDrawer.dc.html): collapsed by default, expands in place.
-// Entries are {ts, msg, level} with level '', 'ok', 'warn' or 'error'.
+// Entries are {ts, msg, level} with level 'info', 'ok', 'warn' or 'error'.
 import { useState } from '../../vendor/hooks.mjs';
 import { html } from '../html.js';
 

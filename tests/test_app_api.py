@@ -83,7 +83,12 @@ class AppApiTests(unittest.TestCase):
                 break
             time.sleep(0.01)
         self.assertEqual(self.api.get_state()['job']['id'], job_id)
-        self.assertEqual(self.api.get_state()['job']['state'], 'succeeded')
+        self.assertEqual(self.api.get_state()['job']['state'], 'done')
+
+    def test_api_error_serialises_with_code_prefix(self):
+        # pywebview sends str(exception) as the JS error message; bridge.js parses this form.
+        self.assertEqual(str(ApiError('invalid_theme', 'Unknown theme "blue"')),
+                         'invalid_theme: Unknown theme "blue"')
 
     def test_public_surface(self):
         public = {n for n in dir(self.api) if not n.startswith('_')}

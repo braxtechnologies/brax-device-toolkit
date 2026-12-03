@@ -44,8 +44,14 @@ const backend = new Promise((resolve) => {
   setTimeout(pick, READY_TIMEOUT_MS);
 });
 
+// pywebview rejects with {name, message, stack}; Python's ApiError puts its code in the
+// message as "code: message".
+const CODED = /^([a-z][a-z0-9_]*): ([\s\S]*)$/;
+
 function toError(err, method) {
   if (err && typeof err === 'object') {
+    const coded = !err.code && typeof err.message === 'string' && CODED.exec(err.message);
+    if (coded) return { code: coded[1], message: coded[2] };
     return {
       code: err.code || err.name || 'error',
       message: err.message || `${method} failed`,

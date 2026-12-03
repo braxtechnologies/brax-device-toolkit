@@ -32,7 +32,7 @@ export function createMockApi(emit) {
     recovery: null,
   };
   const activity = [
-    { ts: clock(), msg: 'Running with the built-in preview device — no phone is connected', level: '' },
+    { ts: clock(), msg: 'Running with the built-in preview device — no phone is connected', level: 'info' },
     { ts: clock(), msg: `Read device info: BraX3 · ${MOCK_DEVICE.os_label} · bootloader locked · battery ${MOCK_DEVICE.battery}%`, level: 'ok' },
   ];
 

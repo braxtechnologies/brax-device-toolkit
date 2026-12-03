@@ -19,6 +19,11 @@ class ApiError(Exception):
         self.code = code
         self.message = message
 
+    def __str__(self):
+        # pywebview rejects the JS promise with only {name, message: str(e), stack}, so the
+        # code travels inside the message as "code: message"; bridge.js toError() parses it.
+        return f'{self.code}: {self.message}'
+
 
 @dataclass
 class Services:
