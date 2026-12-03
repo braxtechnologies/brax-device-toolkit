@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -63,7 +65,7 @@ class FakeCtx:
     def log(self, entry):
         self.logs.append(entry)
 
-    def progress(self, done, total):
+    def progress(self, done, total, log=True):
         self.progress_calls.append((done, total))
 
     def awaiting_restart(self, waiting):
@@ -78,10 +80,15 @@ class FakeAdb:
         self.boot_completed = boot_completed
         self.reboot_code = reboot_code
         self.rebooted = threading.Event()
+        self.entered = threading.Event()   # adb reboot was started
+        self.release = None                # if set: adb reboot blocks until this event
 
     def __call__(self, args, **kwargs):
         self.calls.append(list(args))
         if args[-1] == 'reboot':
+            self.entered.set()
+            if self.release is not None:
+                self.release.wait(2)
             self.rebooted.set()
             return subprocess.CompletedProcess(args, self.reboot_code, '', '')
         out = {'sys.boot_completed': self.boot_completed, 'ro.serialno': SERIAL}.get(args[-1], '')
@@ -91,15 +98,19 @@ class FakeAdb:
 class FakeTool:
     """run_dump stand-in: validates the config with the real checker, then acts like the tool."""
 
-    def __init__(self, test, adb, sizes=SIZES, wait_reboot=True, cancel_after_start=None, error=None):
+    def __init__(self, test, adb, sizes=SIZES, wait_reboot=True, cancel_after_start=None, error=None,
+                 after_first_progress=None, start_error=None):
         self.test, self.adb, self.sizes = test, adb, sizes
         self.wait_reboot, self.cancel_after_start, self.error = wait_reboot, cancel_after_start, error
+        self.after_first_progress, self.start_error = after_first_progress, start_error
         self.events = []
         self.called = False
 
     def __call__(self, tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_partition_done,
                  should_cancel, on_started=None, on_line=None, **kwargs):
         self.called = True
+        if self.start_error:
+            raise spflash_dump.DumpError(self.start_error)
         self.test.assertEqual(spflash_dump._validate_config(config_path, out_dir, flash_xml, log_dir),
                               len(spflash_dump.FACTORY_PARTITIONS))
         on_started()
@@ -114,12 +125,16 @@ class FakeTool:
             self.test.assertTrue(self.adb.rebooted.wait(2), 'adb reboot was not sent')
             self.events.append('rebooted')
         on_line('connect brom successed.')
+        Path(log_dir, 'SPFlash.log').write_text('tool log\n')  # written by the tool with its own umask
         if self.error:
             raise spflash_dump.DumpError(self.error)
         for index, (name, size) in enumerate(self.sizes.items()):
             for percent in (0, 50, 100):
                 on_line(f'{percent}% of data readback to PC(about 0.01M)')
                 on_progress(percent)
+                if self.after_first_progress:
+                    self.after_first_progress()
+                    self.after_first_progress = None
             Path(out_dir, name + '.img').write_bytes(bytes([index]) * size)
             on_line('CMD:READ-PARTITION command execute successed.')
             on_partition_done(index)
@@ -332,6 +347,69 @@ class DumpJobTests(DumpTestBase):
         with self.assertRaises(JobCancelled):
             self.service.run(ctx, iode_device(), str(self.package))
         time.sleep(0.4)
+        self.assertEqual(self.adb.calls, [])
+
+    def test_late_adb_reboot_failure_during_readback_asks_nothing(self):
+        self.adb.reboot_code = 1
+        self.adb.release = threading.Event()
+        self.fake_tool(wait_reboot=False)
+        tool = dump_module.spflash_dump.run_dump.side_effect
+        # The tool waits until adb reboot has started, reads, and only then lets adb fail.
+        original = tool.__call__
+
+        def run(*args, **kwargs):
+            on_started = kwargs['on_started']
+
+            def started():
+                on_started()
+                self.assertTrue(self.adb.entered.wait(2))
+            kwargs['on_started'] = started
+            return original(*args, **kwargs)
+        tool.after_first_progress = self.adb.release.set
+        dump_module.spflash_dump.run_dump.side_effect = run
+        ctx = FakeCtx()
+        result = self.service.run(ctx, iode_device(), str(self.package))
+        self.assertTrue(self.adb.rebooted.is_set())
+        self.assertNotIn(True, ctx.restart_flags)
+        self.assertNotIn('adb reboot failed', self.logged(ctx))
+        self.assertNotIn(POWER_HINT, ' | '.join(e['msg'] for e in ctx.logs if 'did not report' not in e['msg']))
+        self.assertTrue(result['normal_confirmed'])
+
+    def test_progress_writes_no_activity_lines(self):
+        self.fake_tool()
+        bus = EventBus()
+        runner = JobRunner(bus, self.root)
+        runner.start('records.dump', lambda ctx: self.service.run(ctx, iode_device(), str(self.package)),
+                     mutating=False)
+        for _ in range(300):
+            if runner.current()['state'] != 'running':
+                break
+            time.sleep(0.01)
+        self.assertEqual(runner.current()['state'], 'done', runner.current()['error'])
+        activity = [e['msg'] for e in bus.history() if e['type'] == 'activity']
+        self.assertFalse([m for m in activity if m.endswith('/100')])
+        self.assertEqual(len([m for m in activity if re.fullmatch(r'Read \w+ \(\d of 7\)', m)]), 7)
+        jobs = [e for e in bus.history() if e['type'] == 'job']
+        self.assertTrue(any((e['done'], e['total']) == (100, 100) for e in jobs))
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX modes')
+    def test_record_folder_is_owner_only(self):
+        self.fake_tool()
+        result = self.service.run(FakeCtx(), iode_device(), str(self.package))
+        folder = Path(result['path'])
+        paths = [folder, *folder.rglob('*')]
+        self.assertIn(folder / 'spflash.log', paths)
+        self.assertIn(folder / 'spflash-config.xml', paths)
+        self.assertIn(folder / 'manifest.json', paths)
+        self.assertIn(folder / 'spflash-logs' / 'SPFlash.log', paths)
+        for path in paths:
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700 if path.is_dir() else 0o600, path)
+
+    def test_start_failure_before_restart_has_no_power_hint(self):
+        self.fake_tool(start_error='SP Flash Tool could not start: no such file')
+        with self.assertRaises(spflash_dump.DumpError) as caught:
+            self.service.run(FakeCtx(), iode_device(), str(self.package))
+        self.assertNotIn(POWER_HINT, str(caught.exception))
         self.assertEqual(self.adb.calls, [])
 
     def test_tool_error_gets_power_hint(self):

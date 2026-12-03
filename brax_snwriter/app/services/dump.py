@@ -30,7 +30,7 @@ from brax_snwriter.serial_record import _save_exclusive
 TITLE = 'Factory partitions backup'
 DUMP_STEPS = ('Prepare SP Flash Tool', 'Restart to download mode', 'Read partitions', 'Verify & save',
               'Back to normal')
-REBOOT_DELAY = 5        # seconds after the tool starts before `adb reboot`
+REBOOT_DELAY = 7        # seconds after the tool starts before `adb reboot` (it was ready after ~6 s)
 BOOT_TIMEOUT = 180      # seconds to wait for the phone to finish starting again
 BOOT_POLL = 3
 ADB_TIMEOUT = 15
@@ -41,6 +41,19 @@ TOOL_MISSING = 'SP Flash Tool not found — set its folder in Settings.'
 
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def _private(folder):
+    """Owner-only modes in a record folder (POSIX): 0700 folders, 0600 files, the tool's own included."""
+    if IS_WINDOWS:
+        return
+    for path in [folder, *Path(folder).rglob('*')]:
+        if path.is_symlink():
+            continue
+        try:
+            os.chmod(path, 0o700 if path.is_dir() else 0o600)
+        except OSError:
+            pass
 
 
 def _with_hint(message):
@@ -135,6 +148,7 @@ class DumpService:
         ctx.record_dir = out_dir
         log_dir = out_dir / 'spflash-logs'
         log_dir.mkdir(mode=0o700)
+        os.chmod(log_dir, 0o700)
         config_path = out_dir / 'spflash-config.xml'
         config = spflash_dump.build_config(package['flash_xml'], str(out_dir), str(log_dir), names,
                                            system_os='WINDOWS' if IS_WINDOWS else 'LINUX')
@@ -183,27 +197,31 @@ class DumpService:
         names = list(sizes)
         total = sum(sizes.values()) or 1
         state = {'done': 0, 'reading': False, 'restart_asked': False, 'waiting': False, 'shown': -1}
+        # Guards reading/restart_asked/waiting between the tool's output and the adb reboot thread, so a
+        # late reboot failure can never ask for a manual restart once the readback has started.
+        lock = threading.Lock()
         stop = threading.Event()
         timer = []
 
         def reading():
-            if state['reading']:
-                return
-            state['reading'] = True
-            if state['waiting']:
-                state['waiting'] = False
-                ctx.awaiting_restart(False)
+            with lock:
+                if state['reading']:
+                    return
+                state['reading'] = True
+                if state['waiting']:
+                    state['waiting'] = False
+                    ctx.awaiting_restart(False)
             ctx.log({'msg': 'The phone is in download mode; reading the factory partitions', 'level': 'info'})
             ctx.step(DUMP_STEPS[2])
 
         def report(percent):
-            """Overall progress weighted by partition size; every 5 % (each call is an activity line)."""
+            """Overall progress weighted by partition size, every 5 %; job events only, no activity lines."""
             done = min(state['done'], len(names))
             current = sizes[names[done]] * percent / 100 if done < len(names) else 0
             overall = min(100, int(100 * (sum(sizes[n] for n in names[:done]) + current) / total))
             if overall // 5 > state['shown'] // 5:
                 state['shown'] = overall
-                ctx.progress(overall, 100)
+                ctx.progress(overall, 100, log=False)
 
         def on_progress(percent):
             reading()
@@ -218,9 +236,12 @@ class DumpService:
             report(0)
 
         def reboot_later():
-            if stop.wait(self._reboot_delay) or ctx.cancelled:
+            if stop.wait(self._reboot_delay):
                 return
-            state['restart_asked'] = True
+            with lock:
+                if ctx.cancelled or stop.is_set() or state['reading']:
+                    return
+                state['restart_asked'] = True
             ctx.log({'msg': 'Restarting the phone into download mode', 'level': 'info'})
             try:
                 done = self._runner([adb, '-s', serial, 'reboot'], capture_output=True, text=True,
@@ -228,9 +249,13 @@ class DumpService:
                 failed = done.returncode != 0
             except (OSError, subprocess.SubprocessError):
                 failed = True
-            if failed and not stop.is_set():
-                ctx.log({'msg': f'adb reboot failed. {MANUAL_RESTART}', 'level': 'warn'})
+            with lock:
+                # A late failure (e.g. a timeout after the phone already left USB) is ignored once
+                # the readback has started: asking for Power then would cut the read short.
+                if not failed or stop.is_set() or state['reading'] or ctx.cancelled:
+                    return
                 state['waiting'] = True
+                ctx.log({'msg': f'adb reboot failed. {MANUAL_RESTART}', 'level': 'warn'})
                 ctx.awaiting_restart(True)
 
         def on_started():
@@ -239,11 +264,23 @@ class DumpService:
                 timer.append(thread)
                 thread.start()
             else:
-                state['restart_asked'] = state['waiting'] = True
-                ctx.log({'msg': MANUAL_RESTART, 'level': 'warn'})
-                ctx.awaiting_restart(True)
+                with lock:
+                    state['restart_asked'] = state['waiting'] = True
+                    ctx.log({'msg': MANUAL_RESTART, 'level': 'warn'})
+                    ctx.awaiting_restart(True)
 
-        with open(out_dir / 'spflash.log', 'x', encoding='utf-8') as tool_log:
+        def finish():
+            """Stops the reboot thread and waits for it, so the restart state below is final."""
+            stop.set()
+            for thread in timer:
+                thread.join(timeout=ADB_TIMEOUT + 1)
+
+        def restart_requested():
+            with lock:
+                return state['restart_asked'] or state['waiting']
+
+        fd = os.open(out_dir / 'spflash.log', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as tool_log:
             def on_line(text):
                 tool_log.write(text + '\n')
                 tool_log.flush()
@@ -253,17 +290,23 @@ class DumpService:
                                       on_progress=on_progress, on_partition_done=on_partition_done,
                                       should_cancel=lambda: ctx.cancelled, on_started=on_started, on_line=on_line)
             except spflash_dump.DumpCancelled:
-                if state['restart_asked']:
+                finish()
+                if restart_requested():
                     ctx.log({'msg': f'{TITLE} cancelled. {POWER_HINT}', 'level': 'warn'})
                 raise JobCancelled() from None
             except spflash_dump.DumpError as exc:
-                raise spflash_dump.DumpError(_with_hint(exc)) from exc
+                finish()
+                # Only a phone that was (or was asked to be) restarted can be left in download mode.
+                if restart_requested():
+                    raise spflash_dump.DumpError(_with_hint(exc)) from exc
+                raise
             finally:
-                stop.set()
-                for thread in timer:
-                    thread.join(timeout=ADB_TIMEOUT + 1)
-                if state['waiting']:
-                    ctx.awaiting_restart(False)
+                finish()
+                with lock:
+                    if state['waiting']:
+                        state['waiting'] = False
+                        ctx.awaiting_restart(False)
+                _private(out_dir)
 
     def _adb(self, adb, serial, *args):
         try:

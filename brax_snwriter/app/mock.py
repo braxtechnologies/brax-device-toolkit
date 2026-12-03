@@ -192,6 +192,10 @@ class MockRecords:
                                        'Partitions': str(len(MOCK_PARTITION_SIZES))}})
         return rid
 
+    def snapshot(self, record_id):
+        """The simulated snapshot of a backup."""
+        return self._records[record_id][1]
+
     def identity_values(self, record_id):
         return snapshot_values(self._records[record_id][1])
 
@@ -235,7 +239,7 @@ def _records_jobs(records, monitor, step_seconds):
                             'Bluetooth MAC …:B3 (simulated)'})
             rid = records.add(device['serial'], 'adb')
             return {'record_id': rid, 'serial': device['serial'], 'method': 'adb', 'normal_confirmed': True,
-                    'values': snapshot_summary(records._records[rid][1])}
+                    'values': snapshot_summary(records.snapshot(rid))}
         restart_at = BACKUP_STEPS[:1] if support['restart_needed'] else ()
         _steps(ctx, BACKUP_STEPS, step_seconds, restart_at)
         if ctx.cancelled:
@@ -315,7 +319,7 @@ class MockDump(DumpService):
         for index, name in enumerate(names, 1):
             self._pause(ctx, self._step_seconds / 2)
             ctx.log({'msg': f'Read {name} ({index} of {len(names)})'})
-            ctx.progress(round(100 * index / len(names)), 100)
+            ctx.progress(round(100 * index / len(names)), 100, log=False)
         ctx.step(DUMP_STEPS[3])
         self._pause(ctx)
         macs = {'wifi_mac': MOCK_WIFI_MAC, 'bt_mac': MOCK_BT_MAC}
