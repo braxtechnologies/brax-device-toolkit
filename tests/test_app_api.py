@@ -19,6 +19,12 @@ def setUpModule():
     unittest.addModuleCleanup(patcher.stop)
 
 
+def rises(jobs, flag):
+    """How often a job flag went from unset to set across job events."""
+    values = [bool(e.get(flag)) for e in jobs]
+    return sum(1 for before, now in zip([False] + values, values) if now and not before)
+
+
 class FakeWindow:
     def __init__(self):
         self.calls = []
@@ -177,8 +183,12 @@ class AppApiTests(unittest.TestCase):
         before = len(self.api.records_list())
         self.api.start_job('records.backup', {})
         self.assertEqual(self.wait_job()['state'], 'done')
-        waits = [e['awaiting_restart'] for e in self.bus.history() if e['type'] == 'job']
-        self.assertEqual((waits.count(True), waits[-1]), (1, False))  # Ubuntu Touch is restarted by hand
+        jobs = [e for e in self.bus.history() if e['type'] == 'job']
+        # The simulated Ubuntu Touch phone has ADB on: a short wait for its unlock, then it restarts by itself.
+        self.assertEqual(rises(jobs, 'awaiting_unlock'), 1)
+        self.assertEqual(rises(jobs, 'awaiting_restart'), 0)
+        self.assertFalse(jobs[-1]['awaiting_unlock'])
+        self.assertTrue(jobs[-1]['restart_requested'])
         listed = self.api.records_list()
         self.assertEqual((len(listed), listed[0]['serial']), (before + 1, 'BX3TEST000000002'))
         other = next(r['id'] for r in listed if r['serial'] != 'BX3TEST000000002')
@@ -189,9 +199,13 @@ class AppApiTests(unittest.TestCase):
         refused = self.wait_job()
         self.assertEqual((refused['state'], refused['nothing_written']), ('failed', True))
         self.assertIn('RESTORE', refused['error'])
+        mark = len(self.bus.history())
         self.api.start_job('records.restore', dict(params, confirm='RESTORE'))
         self.assertEqual(self.wait_job()['state'], 'done')
         self.assertIsNone(self.api.get_state()['recovery'])
+        jobs = [e for e in self.bus.history()[mark:] if e['type'] == 'job']
+        # Into service mode by itself; for the check after the write it is restarted by hand.
+        self.assertEqual((rises(jobs, 'awaiting_unlock'), rises(jobs, 'awaiting_restart')), (1, 1))
 
     def test_records_restore_plan_refusal_is_coded(self):
         with self.assertRaises(ApiError) as ctx:
@@ -217,6 +231,9 @@ class AppApiTests(unittest.TestCase):
         self.api.select_device('BX3TEST000000002')
         self.api.start_job('identity.prepare', {})
         self.assertEqual(self.wait_job()['state'], 'done')
+        jobs = [e for e in self.bus.history() if e['type'] == 'job']
+        # Ubuntu Touch with ADB on: into service mode by itself after a short wait for the unlock.
+        self.assertEqual((rises(jobs, 'awaiting_unlock'), rises(jobs, 'awaiting_restart')), (1, 0))
         prepared = self.api.identity_status()['prepared']
         self.assertEqual(prepared['backup']['values']['imei1'], '490154203237518')
         values = {'imei1': '352099001761481', 'imei2': '356938035643809'}
@@ -233,10 +250,14 @@ class AppApiTests(unittest.TestCase):
         job = self.wait_job()
         self.assertEqual((job['state'], job['result']['initialized_blank']), ('done', [1]))
         self.assertEqual(self.api.identity_status()['written']['values'], values)
+        mark = len(self.bus.history())
         self.api.start_job('identity.verify', {'values': values, 'legal_ack': True, 'confirm': 'WRITE'})
         job = self.wait_job()
         self.assertEqual(job['state'], 'done')
         self.assertFalse(job['result']['normal_confirmed'])
+        jobs = [e for e in self.bus.history()[mark:] if e['type'] == 'job']
+        # Just out of service mode the phone is not back on ADB yet, so it is restarted by hand.
+        self.assertEqual((rises(jobs, 'awaiting_unlock'), rises(jobs, 'awaiting_restart')), (0, 1))
         self.assertIsNone(self.api.get_state()['recovery'])
         self.assertIsNone(self.api.get_state()['pending_verify'])
         self.assertIsNone(self.api.identity_status()['prepared'])
@@ -430,8 +451,11 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(job['state'], 'done', job['error'])
         self.assertIsNone(job['result']['normal_confirmed'])
         self.assertEqual((job['result']['identity_check'], job['restart_requested']), ('single_phone', True))
-        waits = [e['awaiting_restart'] for e in bus.history() if e['type'] == 'job']
-        self.assertIn(True, waits)
+        jobs = [e for e in bus.history() if e['type'] == 'job']
+        self.assertEqual((rises(jobs, 'awaiting_unlock'), rises(jobs, 'awaiting_restart')), (1, 0))
+        logged = ' | '.join(e['msg'] for e in bus.history() if e['type'] == 'activity')
+        self.assertIn("Unlock the phone's screen; it will restart automatically. (simulated)", logged)
+        self.assertLess(logged.index('Unlock the phone'), logged.index('Restarting the phone (simulated)'))
 
     def test_mock_dump_cancel_names_the_folder(self):
         self.api = Api(mock.build_services(self.bus, self.root, step_seconds=0.2), self.bus, self.root)

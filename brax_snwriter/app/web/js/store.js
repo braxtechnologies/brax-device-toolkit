@@ -87,7 +87,9 @@ bridge.on('devices', (event) => {
   setState({ devices, device, adb_error: event.adb_error || null });
 });
 // A job event carries id, kind, state, step, done, total, result, error, awaiting_restart (the job
-// waits for the user to restart the phone by hand; the screens show RestartHint), restart_requested
+// waits for the user to restart the phone by hand; the screens show RestartHint), awaiting_unlock (the
+// job waits for the user to unlock an Ubuntu Touch phone, which then restarts by itself; RestartHint
+// says so; cleared when the job ends), restart_requested
 // (the phone was restarted, or the user asked to, during the job; it stays set once the job ends, so
 // the Backup screen shows the Power hint only then), record_dir (the job's record folder, set when it
 // ends: a failed dump's partial folder) and, once finished, nothing_written / recovery_required.

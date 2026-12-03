@@ -109,6 +109,25 @@ class WebAssetsTests(unittest.TestCase):
         self.assertNotIn('download: 180', hint)
         self.assertIn("mode === 'download'", hint)
 
+    def test_restart_hint_asks_for_the_unlock_without_a_countdown(self):
+        hint = (WEB / 'js' / 'components' / 'RestartHint.js').read_text(encoding='utf-8')
+        self.assertIn('job.awaiting_unlock', hint)
+        self.assertIn("Unlock the phone's screen — it will restart automatically.", hint)
+        unlock = hint[hint.index('if (job.awaiting_unlock'):hint.index("if (mode === 'download')")]
+        self.assertNotIn('Countdown', unlock)
+        for name in ('Backup.js', 'Identity.js'):
+            screen = (WEB / 'js' / 'screens' / name).read_text(encoding='utf-8')
+            self.assertIn('job.awaiting_restart || job.awaiting_unlock', screen, name)
+
+    def test_store_documents_awaiting_unlock(self):
+        self.assertIn('awaiting_unlock', (WEB / 'js' / 'store.js').read_text(encoding='utf-8'))
+
+    def test_mock_scripts_the_automatic_ubuntu_touch_restart(self):
+        mock = (WEB / 'js' / 'mock.js').read_text(encoding='utf-8')
+        for needle in ('awaiting_unlock: false', 'ctx.unlock(true)', 'ctx.unlock(false)',
+                       'state.job.awaiting_unlock = false', "Unlock the phone's screen; it will restart automatically.", 'Restarting the phone (simulated)'):
+            self.assertIn(needle, mock, needle)
+
     def test_store_documents_the_dump_job_fields(self):
         store = (WEB / 'js' / 'store.js').read_text(encoding='utf-8')
         for field in ('restart_requested', 'record_dir'):

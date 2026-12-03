@@ -2,7 +2,9 @@
 // (a preview in a plain browser; the app shows a "Preview" banner). It mirrors the Api method
 // names and the DeviceSnapshot field names. Like BX_MOCK in app/mock.py,
 // ?mock=normal|none|chip|unauthorized|baseos|recovery|ubuntu|notool picks the state (normal by default):
-// ubuntu is an Ubuntu Touch phone (service mode identity, manual restarts), notool has no SP Flash Tool.
+// ubuntu is an Ubuntu Touch phone (service mode identity), notool has no SP Flash Tool. Like the Python mock,
+// the Ubuntu Touch phone has ADB on, so it restarts by itself after a short wait for its screen to be
+// unlocked (awaiting_unlock); only the restart right after leaving service mode is by hand.
 // Jobs (records.backup, records.restore, records.dump) are scripted; values are fake. Like the real
 // app, activity lines mask IMEIs and MACs; only result payloads carry them in full.
 
@@ -59,7 +61,7 @@ const IMEI2 = '356938035643809';
 const STEP_MS = 900;
 const IODEOS_RESTORE = 'Restore is not available on iodéOS: it has no service mode.';
 const TOOL_MISSING = 'SP Flash Tool not found — set its folder in Settings.';
-const MANUAL_RESTART = 'Restart the phone now: hold Power until it turns off, then it starts again.';
+const UNLOCK_MESSAGE = "Unlock the phone's screen; it will restart automatically.";
 // Must match ONLY_THIS_PHONE in app/services/dump.py.
 const ONLY_THIS_PHONE = 'Unplug every other phone before this backup: SP Flash reads the first phone that enters download mode.';
 
@@ -168,10 +170,10 @@ export function createMockApi(emit) {
     const id = Math.random().toString(16).slice(2, 14).padEnd(12, '0');
     const token = { cancelled: false };
     cancel = { id, token };
-    // restart_requested and record_dir as in app/jobs.py: the first stays set once the job ends, the
-    // second is filled in when it ends.
+    // awaiting_unlock, restart_requested and record_dir as in app/jobs.py: awaiting_unlock is cleared when the
+    // job ends, restart_requested stays set once the job ends, record_dir is filled in when it ends.
     state.job = { type: 'job', id, kind, state: 'running', step: null, done: null, total: null, result: null, error: null,
-      awaiting_restart: false, restart_requested: false, record_dir: null };
+      awaiting_restart: false, awaiting_unlock: false, restart_requested: false, record_dir: null };
     let recordDir = null;
     emitJob();
     log(`Started ${kind}`);
@@ -183,6 +185,7 @@ export function createMockApi(emit) {
       },
       progress(done, total) { state.job.done = done; state.job.total = total; emitJob(); },
       restart(on) { state.job.awaiting_restart = on; emitJob(); },
+      unlock(on) { state.job.awaiting_unlock = on; emitJob(); },
       restartRequested() { state.job.restart_requested = true; emitJob(); },
       setRecordDir(path) { recordDir = path; },
     };
@@ -203,11 +206,21 @@ export function createMockApi(emit) {
         }
       }
       state.job.awaiting_restart = false;
+      state.job.awaiting_unlock = false;
       state.job.record_dir = recordDir;
       cancel = null;
       emitJob();
     })();
     return id;
+  }
+
+  // The Ubuntu Touch phone (ADB on) restarts by itself: a short wait for its unlock, then the restart.
+  async function autoRestart(ctx) {
+    log(`${UNLOCK_MESSAGE} (simulated)`, 'warn');
+    ctx.unlock(true);
+    try { await ctx.sleep(); } finally { ctx.unlock(false); }
+    ctx.restartRequested();
+    log('Restarting the phone (simulated)');
   }
 
   async function backup(ctx) {
@@ -226,8 +239,8 @@ export function createMockApi(emit) {
     }
     for (const label of BACKUP_STEPS) {
       ctx.step(label);
-      if (label === BACKUP_STEPS[0]) { log('Restart the phone now (simulated)', 'warn'); ctx.restart(true); }
-      try { await ctx.sleep(); } finally { if (state.job.awaiting_restart) ctx.restart(false); }
+      if (label === BACKUP_STEPS[0]) await autoRestart(ctx);
+      await ctx.sleep();
     }
     records.unshift({ id, kind: 'identity', serial, created: now.toISOString().replace(/\.\d+Z$/, '+00:00'), verified: true,
       path: `~/BraxDeviceToolkit/snapshots/${id}`, values: { 'Serial number': serial, 'IMEI · SIM 1': IMEI1, 'IMEI · SIM 2': IMEI2 } });
@@ -247,16 +260,13 @@ export function createMockApi(emit) {
     const id = `${stamp(started)}-mockdump${String(started.getTime()).slice(-4)}`;
     ctx.setRecordDir(`~/BraxDeviceToolkit/dumps/${id}`);
     ctx.step(DUMP_STEPS[1]);
-    ctx.restartRequested();
     if (support.restart_needed) {
-      log(`${MANUAL_RESTART} (simulated)`, 'warn');
-      ctx.restart(true);
+      await autoRestart(ctx);
     } else {
+      ctx.restartRequested();
       log('Restarting the phone into download mode (simulated)');
     }
-    try { await ctx.sleep(support.restart_needed ? 3 * STEP_MS : STEP_MS); } finally {
-      if (state.job.awaiting_restart) ctx.restart(false);
-    }
+    await ctx.sleep();
     ctx.step(DUMP_STEPS[2]);
     const names = Object.keys(PARTITIONS);
     const total = names.reduce((n, p) => n + PARTITIONS[p], 0);
@@ -290,8 +300,11 @@ export function createMockApi(emit) {
     if (recordsSupport().method !== 'meta') throw { message: IODEOS_RESTORE, nothing_written: true };
     for (const label of RESTORE_STEPS) {
       ctx.step(label);
-      const manual = label === RESTORE_STEPS[0] || label === RESTORE_STEPS[2];
-      if (manual) ctx.restart(true);
+      // Into service mode by itself; for the check after the write the phone has just left service mode
+      // and is not back on ADB yet, so it is restarted by hand.
+      if (label === RESTORE_STEPS[0]) await autoRestart(ctx);
+      const manual = label === RESTORE_STEPS[2];
+      if (manual) { log('Restart the phone now (simulated)', 'warn'); ctx.restart(true); }
       try { await ctx.sleep(); } finally { if (state.job.awaiting_restart) ctx.restart(false); }
     }
     return { written: true, verified: true, initialized_blank: [], normal_confirmed: false,

@@ -165,7 +165,8 @@ function JobPanel({ job, support, onCancel, onDismiss }) {
         ${running ? html`<span class="spin"></span>` : null}</div>
       <${Stepper} steps=${steps} current=${current} failedAt=${failedAt} />
       ${dump && running ? html`<${DumpProgress} job=${job} />` : null}
-      ${running && job.awaiting_restart ? html`<${RestartHint} job=${job} mode=${dump ? 'download' : 'service'} />` : null}
+      ${running && (job.awaiting_restart || job.awaiting_unlock)
+        ? html`<${RestartHint} job=${job} mode=${dump ? 'download' : 'service'} />` : null}
       ${dump ? html`<${DumpEnd} job=${job} />` : null}
       ${!dump && job.state === 'failed' ? html`
         <${Note} tone="risk" title=${job.nothing_written ? 'Stopped. Nothing was written to the phone.' : 'Stopped.'}>${failure(job)}${job.recovery_required

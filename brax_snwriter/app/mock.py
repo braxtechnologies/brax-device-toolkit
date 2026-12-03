@@ -4,6 +4,10 @@ BX_MOCK picks what is connected: unset or 'normal' (iodéOS and Ubuntu Touch pho
 'chip' (a powered-off phone seen only by its chip), 'unauthorized', 'baseos' (unsupported OS),
 'recovery' (normal phones and a simulated recovery lock left by an unfinished identity write) or
 'ubuntu' (only the Ubuntu Touch phone, so its factory partitions backup is allowed).
+
+The simulated Ubuntu Touch phone has developer mode (ADB) on, so it restarts by itself as the real
+app does (services/restart): the job waits briefly for its screen to be unlocked, then restarts it.
+Only a restart right after leaving service mode is by hand, as the phone is not back on ADB yet.
 """
 import hashlib
 import os
@@ -18,13 +22,14 @@ from brax_snwriter.app.devices import DeviceSnapshot
 from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
 from brax_snwriter.app.services import dump as dump_jobs
 from brax_snwriter.app.services import identity as identity_jobs
-from brax_snwriter.app.services.dump import (CHECK_MATCHED, CHECK_SINGLE, DUMP_STEPS, MANUAL_RESTART,
+from brax_snwriter.app.services.dump import (CHECK_MATCHED, CHECK_SINGLE, DUMP_STEPS,
                                              ONLY_THIS_PHONE, DumpService)
 from brax_snwriter.app.services.identity import VERIFY_STEPS, WRITE_STEPS, IdentityService, check_write
 from brax_snwriter.app.services.meta import nothing_written
 from brax_snwriter.app.services.records import (ADB_BACKUP_STEPS, BACKUP_STEPS, RESTORE_STEPS, build_plan,
                                                 check_confirmed, identity_support, snapshot_summary,
                                                 snapshot_values)
+from brax_snwriter.app.services.restart import RESTARTING, UNLOCK_MESSAGE
 from brax_snwriter.imei import encode_record
 
 MOCK_DEVICE = {
@@ -215,10 +220,27 @@ class MockRecords:
         return rid
 
 
-def _steps(ctx, steps, step_seconds, restart_at=()):
-    """Runs simulated steps; at the steps in restart_at the job waits for a (simulated) manual restart."""
+def _auto_restart(ctx, step_seconds):
+    """A simulated automatic restart of the Ubuntu Touch phone: a short wait for the unlock, then the restart."""
+    ctx.log({'msg': f'{UNLOCK_MESSAGE} (simulated)', 'level': 'warn'})
+    ctx.awaiting_unlock(True)
+    try:
+        time.sleep(step_seconds)
+        if ctx.cancelled:
+            raise JobCancelled()
+    finally:
+        ctx.awaiting_unlock(False)
+    ctx.restart_requested()
+    ctx.log({'msg': f'{RESTARTING} (simulated)'})
+
+
+def _steps(ctx, steps, step_seconds, restart_at=(), auto_at=()):
+    """Runs simulated steps. At the steps in auto_at the phone restarts by itself (after an unlock); at
+    the steps in restart_at the job waits for a (simulated) manual restart."""
     for i, step in enumerate(steps, 1):
         ctx.step(step)
+        if step in auto_at:
+            _auto_restart(ctx, step_seconds)
         if step in restart_at:
             ctx.log({'msg': 'Restart the phone now (simulated)', 'level': 'warn'})
             ctx.awaiting_restart(True)
@@ -243,8 +265,8 @@ def _records_jobs(records, monitor, step_seconds):
             rid = records.add(device['serial'], 'adb')
             return {'record_id': rid, 'serial': device['serial'], 'method': 'adb', 'normal_confirmed': True,
                     'values': snapshot_summary(records.snapshot(rid))}
-        restart_at = BACKUP_STEPS[:1] if support['restart_needed'] else ()
-        _steps(ctx, BACKUP_STEPS, step_seconds, restart_at)
+        auto_at = BACKUP_STEPS[:1] if support['restart_needed'] else ()
+        _steps(ctx, BACKUP_STEPS, step_seconds, auto_at=auto_at)
         if ctx.cancelled:
             raise JobCancelled()
         return {'record_id': records.add(device['serial']), 'method': 'meta', 'normal_confirmed': False}
@@ -260,9 +282,11 @@ def _records_jobs(records, monitor, step_seconds):
             raise nothing_written('Copying identity from another phone needs the legal acknowledgment')
         if not plan['restore']:
             raise nothing_written('Nothing to restore: every value in this backup is left out for this phone')
-        # Without ADB the phone is restarted by hand to enter service mode, and again to verify.
-        restart_at = (RESTORE_STEPS[0], RESTORE_STEPS[2]) if identity_support(device)['restart_needed'] else ()
-        _steps(ctx, RESTORE_STEPS, step_seconds, restart_at)
+        # Ubuntu Touch restarts by itself to enter service mode; for the check after the write it has just
+        # left service mode and is not back on ADB yet, so it is restarted by hand.
+        needed = identity_support(device)['restart_needed']
+        _steps(ctx, RESTORE_STEPS, step_seconds, restart_at=RESTORE_STEPS[2:3] if needed else (),
+               auto_at=RESTORE_STEPS[:1] if needed else ())
         return {'restored': [i['value'] for i in plan['restore']], 'written': True, 'verified': True,
                 'initialized_blank': [], 'normal_confirmed': False,
                 'message': 'IMEIs restored and verified after a restart (simulated).'}
@@ -311,17 +335,12 @@ class MockDump(DumpService):
         # Nothing is written in the simulation; the folder is only named, for the failed/cancelled job event.
         ctx.record_dir = self._dumps / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-mockdump')
         ctx.step(DUMP_STEPS[1])
-        ctx.restart_requested()
-        if support['restart_needed']:
-            ctx.log({'msg': MANUAL_RESTART + ' (simulated)', 'level': 'warn'})
-            ctx.awaiting_restart(True)
+        if support['restart_needed']:  # Ubuntu Touch with ADB: restarts by itself once unlocked
+            _auto_restart(ctx, self._step_seconds)
         else:
+            ctx.restart_requested()
             ctx.log({'msg': 'Restarting the phone into download mode (simulated)'})
-        try:
-            self._pause(ctx)
-        finally:
-            if support['restart_needed']:
-                ctx.awaiting_restart(False)
+        self._pause(ctx)
         ctx.step(DUMP_STEPS[2])
         names = list(MOCK_PARTITION_SIZES)
         for index, name in enumerate(names, 1):
@@ -372,16 +391,19 @@ class MockIdentity(IdentityService):
                                     'imei2': (backup or {}).get('values', {}).get('imei2') or '356938035643809'}
         return self._phones[serial]
 
-    def _enter_meta(self, ctx, device, profile):
+    def _enter_meta(self, ctx, device, profile, by_hand=False):
         if device['serial'] in self._in_meta:
             raise ValueError('selected physical port already has a META/preloader endpoint; inspect first')
-        if not profile.adb:
+        manual = not profile.adb and by_hand
+        if not profile.adb and not by_hand:
+            _auto_restart(ctx, self._step_seconds)
+        if manual:
             ctx.log({'msg': 'Restart the phone now (simulated)', 'level': 'warn'})
             ctx.awaiting_restart(True)
         try:
             self._pause(ctx)
         finally:
-            if not profile.adb:
+            if manual:
                 ctx.awaiting_restart(False)
         self._in_meta.add(device['serial'])
         return {'port': self._port_of(device['serial']), 'usb_location': device.get('usb_location')}
@@ -432,7 +454,8 @@ class MockIdentity(IdentityService):
             self._leave_meta(ctx, prepared['port'], device, profile)
             prepared['in_meta'] = False
         ctx.step(VERIFY_STEPS[1])
-        prepared.update(port=self._enter_meta(ctx, device, profile)['port'], in_meta=True)
+        # Just out of service mode, the phone is not back on ADB yet: it is restarted by hand.
+        prepared.update(port=self._enter_meta(ctx, device, profile, by_hand=True)['port'], in_meta=True)
         ctx.step(VERIFY_STEPS[2])
         self._pause(ctx)
         ctx.step(VERIFY_STEPS[3])

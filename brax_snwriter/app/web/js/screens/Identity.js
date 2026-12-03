@@ -65,7 +65,7 @@ function JobPanel({ job, onCancel, onDismiss }) {
       <div class="row"><span class="h3 grow">${JOB_TITLES[job.kind]}</span>
         ${running ? html`<span class="spin"></span>` : null}</div>
       <${Stepper} steps=${steps} current=${job.state === 'done' ? steps.length : at} failedAt=${failedAt} />
-      ${running && job.awaiting_restart ? html`<${RestartHint} job=${job} />` : null}
+      ${running && (job.awaiting_restart || job.awaiting_unlock) ? html`<${RestartHint} job=${job} />` : null}
       ${job.state === 'failed' ? html`
         <${Note} tone="risk" title=${job.nothing_written ? 'Stopped. Nothing was written to the phone.' : 'Stopped.'}>
           ${failure(job)}${!job.recovery_required ? '' : job.kind === 'identity.verify'
