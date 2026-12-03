@@ -1,0 +1,95 @@
+"""Methods the web UI can call. Every public method is exposed to JavaScript."""
+import os
+import platform
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+
+from brax_snwriter import __version__
+from brax_snwriter.app import settings
+
+THEMES = ('light', 'dark')
+
+
+class ApiError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+@dataclass
+class Services:
+    monitor: Optional[Any] = None
+    jobs: Optional[Any] = None
+    identity: Optional[Any] = None
+    records: Optional[Any] = None
+
+
+def _need(service, name):
+    if service is None:
+        raise ApiError('not_available', f'{name} is not available yet')
+    return service
+
+
+class Api:
+    def __init__(self, services, bus, data_root):
+        self._services = services
+        self._bus = bus
+        self._root = Path(data_root)
+
+    def get_state(self):
+        monitor, jobs = self._services.monitor, self._services.jobs
+        devices = list(monitor.devices()) if monitor else []
+        selected = monitor.selected() if monitor else None
+        device = next((d for d in devices if d.get('serial') == selected), None) \
+            or (devices[0] if devices else None)
+        return {
+            'app': {'version': __version__, 'platform': platform.system() or sys.platform,
+                    'theme': settings.load(self._root)['theme']},
+            'device': device,
+            'devices': devices,
+            'job': jobs.current() if jobs else None,
+            'recovery': jobs.recovery() if jobs else None,
+        }
+
+    def set_theme(self, theme):
+        if theme not in THEMES:
+            raise ApiError('invalid_theme', f'Unknown theme "{theme}"')
+        values = settings.load(self._root)
+        values['theme'] = theme
+        settings.save(self._root, values)
+
+    def select_device(self, serial):
+        _need(self._services.monitor, 'Device monitor').select(serial)
+
+    def start_job(self, kind, params):
+        return _need(self._services.jobs, 'Jobs').start(kind, params or {})
+
+    def cancel_job(self, job_id):
+        return bool(_need(self._services.jobs, 'Jobs').cancel(job_id))
+
+    def identity_review(self, values):
+        return _need(self._services.identity, 'Identity').review(values)
+
+    def records_list(self):
+        return _need(self._services.records, 'Records').list()
+
+    def records_restore_plan(self, record_id, include_identity):
+        return _need(self._services.records, 'Records').restore_plan(record_id, include_identity)
+
+    def open_folder(self, record_id=None):
+        folder = self._root
+        if record_id:
+            folder = (self._root / record_id).resolve()
+            if folder.parent != self._root.resolve() or not folder.is_dir():
+                raise ApiError('unknown_record', f'No record {record_id}')
+        if sys.platform == 'win32':
+            os.startfile(folder)  # noqa: S606
+        else:
+            subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', str(folder)])
+
+    def activity(self, limit=500):
+        return [e for e in self._bus.history(2000) if e.get('type') == 'activity'][-limit:]

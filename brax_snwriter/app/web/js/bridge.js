@@ -40,8 +40,8 @@ const backend = new Promise((resolve) => {
   };
   if (hasPythonApi()) return pick();
   window.addEventListener('pywebviewready', pick, { once: true });
-  // pywebview injects itself after the page loads; only give up if it never appears.
-  setTimeout(() => { if (!window.pywebview) pick(); }, READY_TIMEOUT_MS);
+  // pywebview injects itself after the page loads; if the ready event was missed, pick() decides from whatever is there.
+  setTimeout(pick, READY_TIMEOUT_MS);
 });
 
 function toError(err, method) {

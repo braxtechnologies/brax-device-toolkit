@@ -10,14 +10,16 @@ export function ConfirmDialog({
 }) {
   const [typed, setTyped] = useState('');
   const input = useRef(null);
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
   const ready = !word || typed === word;
 
   useEffect(() => {
     if (input.current) input.current.focus();
-    const onKey = (e) => { if (e.key === 'Escape') onCancel(); };
+    const onKey = (e) => { if (e.key === 'Escape') cancelRef.current(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  }, []);
 
   const submit = (e) => {
     e.preventDefault();

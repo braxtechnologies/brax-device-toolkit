@@ -1,0 +1,96 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from brax_snwriter.app import mock, settings
+from brax_snwriter.app.api import Api, ApiError, Services
+from brax_snwriter.app.bus import EventBus
+
+
+class FakeWindow:
+    def __init__(self):
+        self.calls = []
+
+    def evaluate_js(self, script):
+        self.calls.append(script)
+
+
+class AppApiTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.bus = EventBus()
+        self.api = Api(mock.build_services(self.bus), self.bus, self.root)
+
+    def test_emit_buffers_until_attached(self):
+        bus = EventBus()
+        bus.emit({'type': 'a'})
+        bus.emit({'type': 'b'})
+        window = FakeWindow()
+        bus.attach(window)
+        bus.emit({'type': 'c'})
+        self.assertEqual(window.calls, ['window.__bx_event({"type": "a"})',
+                                        'window.__bx_event({"type": "b"})',
+                                        'window.__bx_event({"type": "c"})'])
+        self.assertEqual([e['type'] for e in bus.history()], ['a', 'b', 'c'])
+
+    def test_get_state_shape(self):
+        state = self.api.get_state()
+        self.assertEqual(set(state), {'app', 'device', 'devices', 'job', 'recovery'})
+        self.assertEqual(state['device']['serial'], 'BX3TEST000000001')
+        self.assertEqual(state['app']['theme'], 'light')
+
+    def test_get_state_without_services(self):
+        state = Api(Services(), self.bus, self.root).get_state()
+        self.assertEqual((state['device'], state['devices'], state['job'], state['recovery']),
+                         (None, [], None, None))
+
+    def test_missing_service_is_not_available(self):
+        with self.assertRaises(ApiError) as ctx:
+            Api(Services(), self.bus, self.root).start_job('read_info', {})
+        self.assertEqual(ctx.exception.code, 'not_available')
+
+    def test_set_theme_rejects_unknown(self):
+        with self.assertRaises(ApiError) as ctx:
+            self.api.set_theme('blue')
+        self.assertEqual(ctx.exception.code, 'invalid_theme')
+
+    def test_set_theme_persists(self):
+        self.api.set_theme('dark')
+        self.assertEqual(settings.load(self.root)['theme'], 'dark')
+        self.assertEqual(self.api.get_state()['app']['theme'], 'dark')
+
+    def test_unknown_job_kind(self):
+        with self.assertRaises(ApiError) as ctx:
+            self.api.start_job('nope', {})
+        self.assertEqual(ctx.exception.code, 'unknown_job')
+
+    def test_activity_returns_entries(self):
+        entries = self.api.activity(1)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(set(entries[0]) & {'ts', 'msg', 'level'}, {'ts', 'msg', 'level'})
+
+    def test_mock_job_emits_events_and_finishes(self):
+        window = FakeWindow()
+        self.bus.attach(window)
+        import time
+        mock.STEP_SECONDS = 0.01
+        self.addCleanup(setattr, mock, 'STEP_SECONDS', 0.3)
+        job_id = self.api.start_job('read_info', {})
+        for _ in range(200):
+            if self.api.get_state()['job']['state'] != 'running':
+                break
+            time.sleep(0.01)
+        self.assertEqual(self.api.get_state()['job']['id'], job_id)
+        self.assertEqual(self.api.get_state()['job']['state'], 'succeeded')
+
+    def test_public_surface(self):
+        public = {n for n in dir(self.api) if not n.startswith('_')}
+        self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job',
+                                  'identity_review', 'records_list', 'records_restore_plan',
+                                  'open_folder', 'activity'})
+
+
+if __name__ == '__main__':
+    unittest.main()

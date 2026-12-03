@@ -49,8 +49,14 @@ export function selectDevice(serial) {
   return bridge.call('select_device', serial).catch(() => {});
 }
 
+// Python numbers its events (seq); an entry already shown, e.g. delivered both by the
+// initial activity() fetch and by the bus flush, is dropped.
+let lastSeq = 0;
+
 function appendActivity(entries) {
-  setState({ activity: [...state.activity, ...entries].slice(-ACTIVITY_LIMIT) });
+  const fresh = entries.filter((e) => typeof e.seq !== 'number' || e.seq > lastSeq);
+  for (const e of fresh) if (typeof e.seq === 'number') lastSeq = Math.max(lastSeq, e.seq);
+  if (fresh.length) setState({ activity: [...state.activity, ...fresh].slice(-ACTIVITY_LIMIT) });
 }
 
 bridge.on('devices', (event) => {

@@ -2,7 +2,9 @@
 import argparse
 from pathlib import Path
 
-from brax_snwriter.app import paths
+from brax_snwriter.app import mock, paths, services_factory
+from brax_snwriter.app.api import Api
+from brax_snwriter.app.bus import EventBus
 
 INDEX = Path(__file__).resolve().parent / 'web' / 'index.html'
 
@@ -16,8 +18,10 @@ def main(argv):
     root = args.data_dir.resolve() if args.data_dir else paths.data_directory()
     root.mkdir(parents=True, exist_ok=True)
     import webview
-    # Task 3 wires the Api (js_api) using root and args.mock.
-    webview.create_window('Brax Device Toolkit', url=str(INDEX), js_api=None,
-                          width=1280, height=800, min_size=(1024, 700))
-    webview.start(debug=args.debug)
+    bus = EventBus()
+    services = mock.build_services(bus) if args.mock else services_factory.build_real(bus, root)
+    window = webview.create_window('Brax Device Toolkit', url=str(INDEX), js_api=Api(services, bus, root),
+                                   width=1280, height=800, min_size=(1024, 700))
+    # evaluate_js blocks until the page has loaded, so attach from the GUI-loop worker.
+    webview.start(lambda: bus.attach(window), debug=args.debug)
     return 0
