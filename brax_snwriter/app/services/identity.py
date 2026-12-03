@@ -36,6 +36,7 @@ MAC_FIELDS = ('bluetooth', 'wifi')
 PREPARE_STEPS = ('Enter service mode', 'Read identity')
 WRITE_STEPS = ('Check phone', 'Write & read back')
 VERIFY_STEPS = ('Leave service mode', 'Enter service mode', 'Read back', 'Back to normal')
+LEAVE_STEPS = ('Back to normal',)
 
 
 def offered_fields(profile):
@@ -131,7 +132,7 @@ def check_write(prepared, reviewed, legal_ack):
         raise nothing_written('Some values are not valid. Correct them and review again')
     if not reviewed['changes']:
         raise nothing_written('The phone already has these values')
-    if reviewed['needs_legal_ack'] and not legal_ack:
+    if reviewed['needs_legal_ack'] and legal_ack is not True:
         raise nothing_written('These values differ from this phone\'s backup and need the legal acknowledgment')
     if not prepared.get('in_meta'):
         raise nothing_written('The phone is no longer in service mode. Prepare it again')
@@ -175,19 +176,73 @@ class IdentityService:
     # --- prepare (read-only) ----------------------------------------------------------------
 
     def prepare(self, ctx, device):
-        """Enter service mode and read the current identity; the phone stays in service mode."""
+        """Enter service mode and read the current identity; the phone stays in service mode.
+
+        While the prepared phone is still in service mode, a new prepare reads that phone again
+        on the same port instead of entering service mode a second time.
+        """
+        if self._written:
+            raise ValueError('Values were written in this session and are not verified yet. '
+                             'Run Restart & verify first.')
+        previous = self._prepared if self._prepared and self._prepared['in_meta'] else None
+        if previous:
+            device = previous['device']
         support = identity_support(device)
         if not support['supported']:
             raise ValueError(support['reason'])
-        self._prepared = self._written = None  # a new prepare replaces the session
         profile = profile_for(device)
         serial = device['serial']
         if ctx.cancelled:
             raise JobCancelled()
-        ctx.step(PREPARE_STEPS[0])
-        entered = enter_meta(ctx, device, profile, self._adb_path())
+        if previous:
+            entered = {'port': previous['port'], 'usb_location': previous['usb_location']}
+            ctx.log({'msg': f'The phone is already in service mode on {entered["port"]}; reading it again',
+                     'level': 'info'})
+        else:
+            self._prepared = None  # a new session; the old one no longer has the phone in service mode
+            ctx.step(PREPARE_STEPS[0])
+            entered = self._enter_meta(ctx, device, profile)
         port = entered['port']
         ctx.step(PREPARE_STEPS[1])
+        current, empty, serial_blank = self._read_identity(port, serial, profile)
+        for slot in empty:
+            ctx.log({'msg': f'The IMEI record for SIM {slot} is empty', 'level': 'warn'})
+        self._prepared = {
+            'device': dict(device), 'port': port, 'usb_location': entered['usb_location'], 'in_meta': True,
+            'profile': profile.name, 'fields': support['fields'], 'restart_needed': not profile.adb,
+            'current': current, 'empty_imei_slots': empty, 'serial_blank': serial_blank,
+            'backup': self._backup(serial)}
+        ctx.log({'msg': f'Identity read on {port}; nothing was changed', 'level': 'ok'})
+        return self.prepared()
+
+    def leave(self, ctx):
+        """Return the prepared phone from service mode to normal mode without writing anything.
+
+        A session without a write ends here. After a write the session stays, so Restart & verify
+        can still check the written values (it then enters service mode again).
+        """
+        prepared = self._prepared
+        if not prepared or not prepared['in_meta']:
+            raise ValueError('The phone is not in service mode in this session.')
+        profile = profiles.by_name(prepared['profile'])
+        ctx.step(LEAVE_STEPS[0])
+        normal = self._leave_meta(ctx, prepared['port'], prepared['device'], profile)
+        prepared['in_meta'] = False
+        if not self._written:
+            self._prepared = None
+        return {'left': True, 'normal_confirmed': normal['normal_confirmed'],
+                'written_unverified': bool(self._written)}
+
+    # Phone access of prepare and leave; the mock replaces these.
+
+    def _enter_meta(self, ctx, device, profile):
+        return enter_meta(ctx, device, profile, self._adb_path())
+
+    def _leave_meta(self, ctx, port, device, profile):
+        return leave_meta(ctx, port, device, profile, self._adb_path())
+
+    def _read_identity(self, port, serial, profile):
+        """(current values, empty IMEI slots, serial field blank) read on the META port."""
         current = {'serial': serial, 'imei1': None, 'imei2': None, 'bluetooth': None, 'wifi': None}
         serial_blank = False
         if 'serial' in profile.operations:
@@ -208,15 +263,7 @@ class IdentityService:
         if 'mac' in profile.operations:
             with open_serial(port) as stream:
                 current.update(mac_records.addresses(mac_records.capture(MetaSession(stream), serial)))
-        for slot in empty:
-            ctx.log({'msg': f'The IMEI record for SIM {slot} is empty', 'level': 'warn'})
-        self._prepared = {
-            'device': dict(device), 'port': port, 'usb_location': entered['usb_location'], 'in_meta': True,
-            'profile': profile.name, 'fields': support['fields'], 'restart_needed': not profile.adb,
-            'current': current, 'empty_imei_slots': empty, 'serial_blank': serial_blank,
-            'backup': self._backup(serial)}
-        ctx.log({'msg': f'Identity read on {port}; nothing was changed', 'level': 'ok'})
-        return self.prepared()
+        return current, empty, serial_blank
 
     # --- write (mutating) -------------------------------------------------------------------
 
@@ -305,11 +352,15 @@ class IdentityService:
             leave_meta(ctx, prepared['port'], device, profile, adb, expected_after=written['serial'])
             prepared['in_meta'] = False
         ctx.step(VERIFY_STEPS[1])
-        with nothing_written_on_error():
+        # Values were written before this job, so every failure from here on keeps the recovery lock.
+        try:
             entered = enter_meta(ctx, target, profile, adb)
-            prepared.update(port=entered['port'], in_meta=True)
-            if entered['usb_location'] != prepared['usb_location']:
-                raise ValueError('USB location changed after the restart; reconcile the selected phone')
+        except TimeoutError as exc:
+            raise TimeoutError(f'{str(exc).rstrip(". ")}. Nothing more was written; the written values are still '
+                               'unverified. Resolve the recovery lock, then retry Restart & verify.') from exc
+        prepared.update(port=entered['port'], in_meta=True)
+        if entered['usb_location'] != prepared['usb_location']:
+            raise ValueError('USB location changed after the restart; reconcile the selected phone')
         port = entered['port']
         ctx.step(VERIFY_STEPS[2])
         evidence = {}
@@ -341,7 +392,8 @@ class IdentityService:
 
 
 def job_kinds(service, monitor):
-    """Registry entries for identity.prepare (read-only), identity.write and identity.verify (mutating).
+    """Registry entries for identity.prepare and identity.leave (read-only), identity.write and
+    identity.verify (mutating).
 
     Write and verify params: {'values', 'legal_ack', 'confirm': 'WRITE'}. The job reviews the values
     again against the prepared state kept by the service; anything else from the client is ignored.
@@ -362,14 +414,20 @@ def job_kinds(service, monitor):
     def write(ctx, params):
         prepared, checked = reviewed(params)
         with monitor_paused(monitor):
-            return service.write(ctx, prepared, checked, bool(params.get('legal_ack')))
+            return service.write(ctx, prepared, checked, params.get('legal_ack') is True)
 
     def verify(ctx, params):
         prepared, checked = reviewed(params)
-        if checked['needs_legal_ack'] and not params.get('legal_ack'):
+        if checked['needs_legal_ack'] and params.get('legal_ack') is not True:
             raise nothing_written('These values need the legal acknowledgment')
         with monitor_paused(monitor):
             return service.verify(ctx, prepared, checked)
 
+    def leave(ctx, params):
+        with monitor_paused(monitor):
+            return service.leave(ctx)
+
+    # Leaving service mode writes nothing and stays available under a recovery lock: it is the
+    # way out for a phone left in service mode.
     return {'identity.prepare': (prepare, False), 'identity.write': (write, True),
-            'identity.verify': (verify, True)}
+            'identity.verify': (verify, True), 'identity.leave': (leave, False)}

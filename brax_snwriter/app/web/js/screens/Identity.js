@@ -16,11 +16,13 @@ const JOB_STEPS = {
   'identity.prepare': ['Enter service mode', 'Read identity'],
   'identity.write': ['Check phone', 'Write & read back'],
   'identity.verify': ['Leave service mode', 'Enter service mode', 'Read back', 'Back to normal'],
+  'identity.leave': ['Back to normal'],
 };
 const JOB_TITLES = {
-  'identity.prepare': 'Entering service mode',
+  'identity.prepare': 'Preparing the phone',
   'identity.write': 'Writing and reading back',
   'identity.verify': 'Restarting and verifying',
+  'identity.leave': 'Leaving service mode',
 };
 const LABELS = {
   imei1: 'IMEI · SIM 1', imei2: 'IMEI · SIM 2', serial: 'Serial number', bluetooth: 'Bluetooth MAC', wifi: 'Wi-Fi MAC',
@@ -96,8 +98,13 @@ function JobPanel({ job, restartNeeded, onCancel, onDismiss }) {
       ${running && restartNeeded && job.step === 'Enter service mode' ? html`<${RestartHint} job=${job} />` : null}
       ${job.state === 'failed' ? html`
         <${Note} tone="risk" title=${job.nothing_written ? 'Stopped. Nothing was written to the phone.' : 'Stopped.'}>
-          ${failure(job)}${job.recovery_required
-            ? ' The phone may have been changed; keep the backups and resolve it on the Recovery screen.' : ''}<//>` : null}
+          ${failure(job)}${!job.recovery_required ? '' : job.kind === 'identity.verify'
+            ? ' The written values are not verified; keep the backups and resolve it on the Recovery screen.'
+            : ' The phone may have been changed; keep the backups and resolve it on the Recovery screen.'}<//>` : null}
+      ${job.state === 'done' && job.kind === 'identity.leave' ? html`
+        <${Note} tone="ok" title="The phone left service mode.">${job.result.written_unverified
+          ? 'The written values are still unverified: run Restart & verify.' : 'Nothing was written.'}${job.result.normal_confirmed === false
+          ? ' Check on the phone screen that it starts normally.' : ''}<//>` : null}
       ${job.state === 'cancelled' ? html`<${Note} tone="warn" title="Cancelled.">${job.recovery_required
         ? 'A write may have started; resolve it on the Recovery screen.' : 'Nothing on the phone was changed.'}<//>` : null}
       <div class="row">
@@ -144,7 +151,7 @@ function fieldState(field, review, backup) {
   return { cls: 'good', tone: 'c-ok', msg: 'Valid' };
 }
 
-function ValuesView({ prepared, values, review, busy, onChange, onReview, onStartOver }) {
+function ValuesView({ prepared, values, review, busy, onChange, onReview, onReadAgain, onLeave }) {
   const backup = prepared.backup;
   const backupValues = (backup && backup.values) || {};
   const differs = review ? review.differs_from_backup : [];
@@ -196,7 +203,8 @@ function ValuesView({ prepared, values, review, busy, onChange, onReview, onStar
           <div class="row"><span class="dot ok"></span><span class="grow">The phone's current records are saved before anything is written</span></div>
         </div>
         <div class="row">
-          <button type="button" class=${`btn ghost ${busy ? 'off' : ''}`} disabled=${busy} onClick=${onStartOver}>Start over</button>
+          <button type="button" class=${`btn ghost ${busy ? 'off' : ''}`} disabled=${busy} onClick=${onReadAgain}>Read again</button>
+          <button type="button" class=${`btn ghost ${busy ? 'off' : ''}`} disabled=${busy} onClick=${onLeave}>Leave service mode</button>
           <span class="sp"></span>
           <button type="button" class=${`btn primary ${ready ? '' : 'off'}`} disabled=${!ready} onClick=${onReview}>Review →</button>
         </div>
@@ -249,7 +257,7 @@ function ReviewView({ prepared, review, legal, busy, recovery, onToggleLegal, on
     </div>`;
 }
 
-function VerifyView({ prepared, written, review, legal, busy, recovery, onToggleLegal, onVerify }) {
+function VerifyView({ prepared, written, review, legal, busy, recovery, onToggleLegal, onVerify, onLeave }) {
   const needsAck = review && review.needs_legal_ack;
   const ready = review && (!needsAck || legal) && !busy && !recovery;
   return html`
@@ -268,7 +276,10 @@ function VerifyView({ prepared, written, review, legal, busy, recovery, onToggle
             phone yourself within 2 minutes so it can be caught in service mode again.<//>` : null}
         ${needsAck ? html`<${LegalAck} legal=${legal} onToggle=${onToggleLegal} />` : null}
         ${recovery ? html`<${Note} tone="risk">A previous write did not finish. Resolve it on the Recovery screen first.<//>` : null}
-        <div class="row"><span class="sp"></span>
+        <div class="row">
+          ${prepared.in_meta ? html`<button type="button" class=${`btn ghost ${busy ? 'off' : ''}`} disabled=${busy}
+            onClick=${onLeave}>Leave service mode</button>` : null}
+          <span class="sp"></span>
           <button type="button" class=${`btn primary ${ready ? '' : 'off'}`} disabled=${!ready} onClick=${onVerify}>Restart & verify</button>
         </div>
       </div>
@@ -359,7 +370,9 @@ export function Identity() {
   else if (stage === 'review') [at, title] = [2, 'Review what will be written.'];
   else [at, title] = [1, 'Check the values to write.'];
   const restartNeeded = !!(prepared ? prepared.restart_needed : status && status.restart_needed);
-  const showJob = job && dismissed !== job.id && (job.state !== 'done' || job.result && job.result.cancelled);
+  const showJob = job && dismissed !== job.id
+    && (job.state !== 'done' || job.kind === 'identity.leave' || (job.result && job.result.cancelled));
+  const leave = () => start('identity.leave', {});
 
   return html`
     <div class="col tight">
@@ -376,13 +389,14 @@ export function Identity() {
       <${PrepareView} status=${status} busy=${busy} recovery=${s.recovery} onPrepare=${() => start('identity.prepare', {})} />` : null}
     ${!verified && prepared && !written && stage === 'values' ? html`
       <${ValuesView} prepared=${prepared} values=${values} review=${review} busy=${busy} onChange=${change}
-        onReview=${() => setStage('review')} onStartOver=${() => start('identity.prepare', {})} />` : null}
+        onReview=${() => setStage('review')} onReadAgain=${() => start('identity.prepare', {})} onLeave=${leave} />` : null}
     ${!verified && prepared && !written && stage === 'review' && review ? html`
       <${ReviewView} prepared=${prepared} review=${review} legal=${legal} busy=${busy} recovery=${s.recovery}
         onToggleLegal=${() => setLegal(!legal)} onBack=${() => setStage('values')} onWrite=${() => setConfirming(true)} />` : null}
     ${!verified && prepared && written ? html`
       <${VerifyView} prepared=${prepared} written=${written} review=${review} legal=${legal} busy=${busy}
-        recovery=${s.recovery} onToggleLegal=${() => setLegal(!legal)} onVerify=${() => start('identity.verify', params())} />` : null}
+        recovery=${s.recovery} onToggleLegal=${() => setLegal(!legal)} onVerify=${() => start('identity.verify', params())}
+        onLeave=${leave} />` : null}
     ${confirming && review ? html`
       <${ConfirmDialog} eyebrow="— Confirm write" title="Write identity to this phone?" word=${CONFIRM_WORD}
         actionLabel="Write" danger=${true}

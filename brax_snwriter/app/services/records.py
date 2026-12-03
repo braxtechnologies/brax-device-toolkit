@@ -205,7 +205,7 @@ class RecordsService:
 
         Refusals before the first write raise NothingWritten, so they leave no recovery lock.
         """
-        if plan['needs_legal_ack'] and not legal_ack:
+        if plan['needs_legal_ack'] and legal_ack is not True:
             raise nothing_written('Copying identity from another phone needs the legal acknowledgment')
         device = plan['device']
         if expected_serial and expected_serial != device['serial']:
@@ -289,6 +289,6 @@ def job_kinds(service, monitor):
         with nothing_written_on_error():
             plan = service.restore_plan(params.get('record_id'), device, bool(params.get('include_identity')))
         with monitor_paused(monitor):
-            return service.restore(ctx, plan, bool(params.get('legal_ack')), expected_serial=params.get('serial'))
+            return service.restore(ctx, plan, params.get('legal_ack') is True, expected_serial=params.get('serial'))
 
     return {'records.backup': (backup, False), 'records.restore': (restore, True)}

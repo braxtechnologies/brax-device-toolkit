@@ -192,6 +192,24 @@ class AppApiTests(unittest.TestCase):
         self.assertIsNone(self.api.get_state()['recovery'])
         self.assertIsNone(self.api.identity_status()['prepared'])
 
+    def test_mock_identity_read_again_and_leave_service_mode(self):
+        self.api.select_device('BX3TEST000000002')
+        identity = self.api._services.identity
+        self.api.start_job('identity.prepare', {})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        self.assertIn('BX3TEST000000002', identity._in_meta)
+        self.api.start_job('identity.prepare', {})  # read again: the phone is already in service mode
+        job = self.wait_job()
+        self.assertEqual(job['state'], 'done', job['error'])
+        self.assertTrue(self.api.identity_status()['prepared']['in_meta'])
+        self.api.start_job('identity.leave', {})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        self.assertNotIn('BX3TEST000000002', identity._in_meta)
+        self.assertIsNone(self.api.identity_status()['prepared'])
+        with self.assertRaisesRegex(ValueError, 'already has a META'):
+            identity._in_meta.add('BX3TEST000000002')
+            identity._enter_meta(None, {'serial': 'BX3TEST000000002'}, None)
+
     def test_mock_restore_refusal_leaves_no_recovery_lock(self):
         self.api.select_device('BX3TEST000000002')
         other = next(r['id'] for r in self.api.records_list() if r['serial'] != 'BX3TEST000000002')

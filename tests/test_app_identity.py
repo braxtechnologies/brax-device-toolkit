@@ -347,22 +347,106 @@ class VerifyTests(IdentityTestBase):
         with self.assertRaisesRegex(ValueError, 'Persisted IMEI readback differs'):
             self.service.verify(FakeCtx(), prepared, reviewed)
 
-    def test_verify_meta_timeout_is_nothing_written_and_can_retry(self):
+    def test_verify_meta_timeout_keeps_lock_with_retry_message(self):
         prepared, reviewed = self.written()
         self.fakes.mocks['enter_meta'].side_effect = TimeoutError('no META endpoint within timeout')
-        with self.assertRaises(NothingWritten):
+        with self.assertRaisesRegex(TimeoutError, 'Nothing more was written; the written values are still '
+                                                  'unverified.*retry Restart & verify') as caught:
             self.service.verify(FakeCtx(), prepared, reviewed)
+        self.assertNotIsInstance(caught.exception, NothingWritten)
         self.assertEqual(self.fakes.calls.count('leave_meta'), 1)
         self.fakes.mocks['enter_meta'].side_effect = self.fakes._enter
         result = self.service.verify(FakeCtx(), prepared, reviewed)
         self.assertTrue(result['reboot_persistence_verified'])
         self.assertEqual(self.fakes.calls.count('leave_meta'), 2)  # not left twice before the re-entry
 
+    def test_verify_usb_location_mismatch_keeps_lock(self):
+        prepared, reviewed = self.written()
+        self.fakes.mocks['enter_meta'].side_effect = lambda *a, **k: {'port': '/dev/ttyACM3', 'usb_location': '3-4'}
+        with self.assertRaisesRegex(ValueError, 'USB location changed') as caught:
+            self.service.verify(FakeCtx(), prepared, reviewed)
+        self.assertNotIsInstance(caught.exception, NothingWritten)
+
+    def test_verify_timeout_in_runner_keeps_recovery_lock(self):
+        import time
+        from brax_snwriter.app.bus import EventBus
+        from brax_snwriter.app.jobs import JobRunner
+        self.written()
+        self.fakes.mocks['enter_meta'].side_effect = TimeoutError('no META endpoint within timeout')
+        monitor = mock.Mock()
+        monitor.selected.return_value = DeviceSnapshot(**ut_device())
+        verify = job_kinds(self.service, monitor)['identity.verify'][0]
+        runner = JobRunner(EventBus(), self.root)
+        params = {'values': {'imei1': IMEI1, 'imei2': IMEI2}, 'confirm': 'WRITE'}
+        runner.start('identity.verify', lambda ctx: verify(ctx, params), mutating=True)
+        for _ in range(500):
+            job = runner.current()
+            if job['state'] != 'running':
+                break
+            time.sleep(0.01)
+        self.assertEqual(job['state'], 'failed')
+        self.assertTrue(job['recovery_required'])
+        self.assertNotIn('nothing_written', job)
+        self.assertIsNotNone(runner.recovery())
+
     def test_verify_refuses_values_other_than_written(self):
         prepared, _ = self.written()
         other = self.service.review({'imei1': OTHER1, 'imei2': IMEI2}, prepared)
         with self.assertRaisesRegex(NothingWritten, 'differ from the ones written'):
             self.service.verify(FakeCtx(), prepared, other)
+
+
+class SessionTests(IdentityTestBase):
+    def test_prepare_again_while_in_meta_reuses_the_port(self):
+        first = self.prepare(reads=[imei_records(None, IMEI2), imei_records()])
+        self.fakes.mocks['enter_meta'].side_effect = AssertionError('must not enter service mode again')
+        selected_now = ut_device('BX3UTPHONE000002')  # what the monitor shows while the phone is in META
+        again = self.service.prepare(FakeCtx(), selected_now)
+        self.assertEqual(self.fakes.calls.count('enter_meta'), 1)
+        self.assertEqual(self.fakes.calls.count('inspect_imeis'), 2)
+        self.assertEqual((again['port'], again['device']['serial']), (first['port'], SERIAL))
+        self.assertEqual(again['current']['imei1'], IMEI1)
+        self.assertTrue(again['in_meta'])
+
+    def test_failed_read_again_keeps_the_session(self):
+        self.prepare()
+        self.fakes.mocks['inspect_imeis'].side_effect = OSError('port busy')
+        with self.assertRaises(OSError):
+            self.service.prepare(FakeCtx(), ut_device())
+        self.assertTrue(self.service.prepared()['in_meta'])
+
+    def test_prepare_refused_while_a_write_is_unverified(self):
+        self.save_backup()
+        prepared = self.prepare()
+        self.service.write(FakeCtx(), prepared, self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared), False)
+        with self.assertRaisesRegex(ValueError, 'Restart & verify first'):
+            self.service.prepare(FakeCtx(), ut_device())
+        self.assertIsNotNone(self.service.status(ut_device())['written'])
+
+    def test_leave_returns_the_phone_and_ends_the_session(self):
+        self.prepare()
+        ctx = FakeCtx()
+        result = self.service.leave(ctx)
+        self.assertEqual(ctx.steps, ['Back to normal'])
+        self.assertEqual(self.fakes.mocks['leave_meta'].call_args.args[1], '/dev/ttyACM0')
+        self.assertFalse(result['normal_confirmed'])
+        self.assertIsNone(self.service.prepared())
+        with self.assertRaisesRegex(ValueError, 'not in service mode'):
+            self.service.leave(FakeCtx())
+        self.fakes.reads.append(imei_records())
+        self.service.prepare(FakeCtx(), ut_device())  # enters service mode again
+        self.assertEqual(self.fakes.calls.count('enter_meta'), 2)
+
+    def test_leave_after_write_keeps_the_session_for_verify(self):
+        self.save_backup()
+        prepared = self.prepare(reads=[imei_records(None, IMEI2), imei_records()])
+        reviewed = self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared)
+        self.service.write(FakeCtx(), prepared, reviewed, False)
+        self.assertTrue(self.service.leave(FakeCtx())['written_unverified'])
+        self.assertFalse(self.service.prepared()['in_meta'])
+        result = self.service.verify(FakeCtx(), self.service.session(), reviewed)
+        self.assertTrue(result['reboot_persistence_verified'])
+        self.assertEqual(self.fakes.calls.count('leave_meta'), 2)  # the leave job, then after the readback
 
 
 class JobKindTests(IdentityTestBase):
@@ -374,7 +458,8 @@ class JobKindTests(IdentityTestBase):
     def test_kinds_and_mutating_flags(self):
         kinds = job_kinds(self.service, self.monitor(ut_device()))
         self.assertEqual({k: m for k, (_, m) in kinds.items()},
-                         {'identity.prepare': False, 'identity.write': True, 'identity.verify': True})
+                         {'identity.prepare': False, 'identity.write': True, 'identity.verify': True,
+                          'identity.leave': False})
 
     def test_real_services_register_identity_jobs(self):
         from brax_snwriter.app.bus import EventBus
@@ -382,7 +467,8 @@ class JobKindTests(IdentityTestBase):
         services = build_real(EventBus(), self.root)
         self.assertIsInstance(services.identity, IdentityService)
         self.assertEqual({k: m for k, (_, m) in services.registry.items() if k.startswith('identity.')},
-                         {'identity.prepare': False, 'identity.write': True, 'identity.verify': True})
+                         {'identity.prepare': False, 'identity.write': True, 'identity.verify': True,
+                          'identity.leave': False})
 
     def test_jobs_use_server_side_prepare_and_typed_confirmation(self):
         self.save_backup()
@@ -399,6 +485,9 @@ class JobKindTests(IdentityTestBase):
                   'prepared': {'port': '/dev/evil', 'device': ut_device('BX3UTPHONE000002')}}
         with self.assertRaisesRegex(NothingWritten, 'WRITE'):
             write(FakeCtx(), params)
+        differing = dict(params, confirm='WRITE', legal_ack='yes', values={'imei1': OTHER1, 'imei2': IMEI2})
+        with self.assertRaisesRegex(NothingWritten, 'legal acknowledgment'):
+            write(FakeCtx(), differing)  # only True counts as the acknowledgment
         result = write(FakeCtx(), dict(params, confirm='WRITE'))
         self.assertTrue(result['written'])
         self.assertEqual(identity_module.open_serial.call_args.args[0], '/dev/ttyACM0')
