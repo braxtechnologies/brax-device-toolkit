@@ -9,7 +9,8 @@ from brax_snwriter.app import settings
 class SettingsTests(unittest.TestCase):
     def test_defaults_when_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(settings.load(Path(tmp)), {"theme": "light", "adb": "", "first_run_done": False})
+            self.assertEqual(settings.load(Path(tmp)),
+                             {"theme": "light", "adb": "", "first_run_done": False, "spflash": ""})
 
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -17,6 +18,14 @@ class SettingsTests(unittest.TestCase):
             values["theme"] = "dark"
             settings.save(Path(tmp), values)
             self.assertEqual(settings.load(Path(tmp))["theme"], "dark")
+
+    def test_settings_spflash_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            values = settings.load(Path(tmp))
+            values["spflash"] = "/opt/SP_Flash_Tool_v6.2228"
+            settings.save(Path(tmp), values)
+            loaded = settings.load(Path(tmp))
+            self.assertEqual((loaded["spflash"], loaded["theme"]), ("/opt/SP_Flash_Tool_v6.2228", "light"))
 
     def test_unknown_keys_dropped(self):
         with tempfile.TemporaryDirectory() as tmp:

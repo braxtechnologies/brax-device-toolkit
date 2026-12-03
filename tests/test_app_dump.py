@@ -189,6 +189,19 @@ class DumpSupportTests(DumpTestBase):
         self.assertTrue((self.root / 'cache' / 'packages').is_dir())
 
 
+class DumpWiringTests(DumpTestBase):
+    def test_real_services_register_read_only_dump_job(self):
+        from brax_snwriter.app import settings
+        from brax_snwriter.app.services_factory import build_real
+        services = build_real(EventBus(), self.root)
+        self.assertIsInstance(services.dump, DumpService)
+        self.assertFalse(services.registry['records.dump'][1])
+        values = settings.load(self.root)
+        values['spflash'] = str(self.tool_path.parent)
+        settings.save(self.root, values)
+        self.assertEqual(services.dump.tool(), str(self.tool_path))
+
+
 class DumpJobTests(DumpTestBase):
     def test_dump_job_happy(self):
         tool = self.fake_tool()

@@ -47,7 +47,8 @@ class AppApiTests(unittest.TestCase):
 
     def test_get_state_shape(self):
         state = self.api.get_state()
-        self.assertEqual(set(state), {'app', 'device', 'devices', 'adb_error', 'job', 'recovery', 'pending_verify'})
+        self.assertEqual(set(state), {'app', 'device', 'devices', 'adb_error', 'job', 'recovery', 'pending_verify',
+                                      'spflash_tool'})
         self.assertEqual(state['device']['serial'], 'BX3TEST000000001')
         self.assertEqual(state['app']['theme'], 'light')
         self.assertTrue(state['app']['simulated'])  # --mock: the UI shows the preview banner
@@ -312,7 +313,8 @@ class AppApiTests(unittest.TestCase):
 
     def test_get_state_app_settings(self):
         app = self.api.get_state()['app']
-        self.assertEqual((app['first_run_done'], app['adb'], app['data_dir']), (False, '', str(self.root)))
+        self.assertEqual((app['first_run_done'], app['adb'], app['spflash'], app['data_dir']),
+                         (False, '', '', str(self.root)))
 
     def test_update_settings_whitelist(self):
         self.api.update_settings({'first_run_done': True, 'adb': '  /opt/adb  '})
@@ -324,6 +326,70 @@ class AppApiTests(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 'invalid_setting', bad)
         self.assertEqual(settings.load(self.root)['adb'], '/opt/adb')
 
+    def test_api_update_settings_spflash(self):
+        self.api.update_settings({'spflash': '  /opt/SP_Flash_Tool_v6.2228  '})
+        self.assertEqual(settings.load(self.root)['spflash'], '/opt/SP_Flash_Tool_v6.2228')
+        self.assertEqual(self.api.get_state()['app']['spflash'], '/opt/SP_Flash_Tool_v6.2228')
+        with self.assertRaises(ApiError) as ctx:
+            self.api.update_settings({'spflash': None})
+        self.assertEqual(ctx.exception.code, 'invalid_setting')
+
+    def test_spflash_tool_in_state(self):
+        self.assertTrue(self.api.get_state()['spflash_tool'].endswith('SPFlashToolV6.sh'))
+        self.assertIsNone(Api(Services(), self.bus, self.root).get_state()['spflash_tool'])
+
+    def test_dump_api(self):
+        support = self.api.dump_support()
+        self.assertEqual((support['supported'], support['restart_needed']), (True, False))
+        self.assertEqual(len(support['partitions']), 7)
+        info = self.api.dump_inspect_package('/home/user/Downloads/iode-7.10-brax3-spflash.zip')
+        self.assertEqual((info['package_verified'], len(info['partitions'])), (False, 7))
+        with self.assertRaises(ApiError) as ctx:
+            self.api.dump_inspect_package('')
+        self.assertEqual(ctx.exception.code, 'package_refused')
+        with self.assertRaises(ApiError) as ctx:
+            Api(Services(), self.bus, self.root).dump_support()
+        self.assertEqual(ctx.exception.code, 'not_available')
+
+    def test_pick_package(self):
+        with self.assertRaises(ApiError) as ctx:
+            self.api.pick_package()  # no native dialog with simulated devices
+        self.assertEqual(ctx.exception.code, 'not_available')
+        picked = Api(self.api._services, self.bus, self.root, pick_file=lambda: '/tmp/pkg.zip')
+        self.assertEqual(picked.pick_package(), '/tmp/pkg.zip')
+        self.assertIsNone(Api(self.api._services, self.bus, self.root, pick_file=lambda: None).pick_package())
+
+    def test_pick_package_uses_webview_dialog(self):
+        import sys
+        import types
+        window = types.SimpleNamespace(create_file_dialog=lambda kind, file_types: ['/home/u/pkg.zip'])
+        fake = types.SimpleNamespace(windows=[window], OPEN_DIALOG=10)
+        with patch.dict(sys.modules, {'webview': fake}):
+            self.assertEqual(Api(Services(), self.bus, self.root).pick_package(), '/home/u/pkg.zip')
+            window.create_file_dialog = lambda kind, file_types: None
+            self.assertIsNone(Api(Services(), self.bus, self.root).pick_package())
+
+    def test_mock_dump_job(self):
+        self.api.start_job('records.dump', {'package': '/home/user/Downloads/iode-7.10-brax3-spflash.zip'})
+        job = self.wait_job()
+        self.assertEqual(job['state'], 'done', job['error'])
+        result = job['result']
+        self.assertEqual(result['macs'], {'wifi_mac': 'D8:3E:EF:00:00:23', 'bt_mac': 'D8:3E:EF:00:00:B3'})
+        self.assertEqual((len(result['partitions']), result['package_verified'], result['normal_confirmed']),
+                         (7, False, True))
+        steps = [e['step'] for e in self.bus.history() if e['type'] == 'job' and e['step']]
+        self.assertEqual(list(dict.fromkeys(steps)), ['Prepare SP Flash Tool', 'Restart to download mode',
+                                                      'Read partitions', 'Verify & save', 'Back to normal'])
+        self.assertIsNone(self.api.get_state()['recovery'])
+        self.assertEqual(self.api.records_list()[0]['kind'], 'dump')
+        self.api.select_device('BX3TEST000000002')
+        self.api.start_job('records.dump', {'package': '/p/ubuntu-touch-brax3-spflash.zip'})
+        job = self.wait_job()
+        self.assertEqual(job['state'], 'done', job['error'])
+        self.assertIsNone(job['result']['normal_confirmed'])
+        waits = [e['awaiting_restart'] for e in self.bus.history() if e['type'] == 'job']
+        self.assertIn(True, waits)
+
     def test_latest_identity(self):
         self.assertIsNone(self.api.latest_identity('BX3TEST000000001'))
         self.assertEqual(self.api.latest_identity('BX3TEST000000002')['id'], '20261130T180200Z-mock00000001')
@@ -334,7 +400,8 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job', 'clear_recovery',
                                   'identity_status', 'identity_review', 'identity_discard', 'identity_forget_unverified', 'records_list',
                                   'records_restore_plan', 'records_support', 'open_folder', 'activity',
-                                  'update_settings', 'latest_identity'})
+                                  'update_settings', 'latest_identity', 'dump_support', 'dump_inspect_package',
+                                  'pick_package'})
 
 
 class MockScenarioTests(unittest.TestCase):

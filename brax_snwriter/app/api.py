@@ -13,7 +13,8 @@ from brax_snwriter.app.services.selection import selected_device
 
 THEMES = ('light', 'dark')
 # Settings the UI may change through update_settings, with the type each must have.
-EDITABLE_SETTINGS = {'first_run_done': bool, 'adb': str}
+EDITABLE_SETTINGS = {'first_run_done': bool, 'adb': str, 'spflash': str}
+PACKAGE_FILE_TYPES = ('SP Flash package (*.zip)', 'All files (*.*)')
 
 
 class ApiError(Exception):
@@ -34,6 +35,7 @@ class Services:
     jobs: Optional[Any] = None
     identity: Optional[Any] = None
     records: Optional[Any] = None
+    dump: Optional[Any] = None  # factory partitions backup (services/dump.py)
     # kind -> (fn(JobContext, params) -> dict, mutating)
     registry: Dict[str, Tuple[Callable, bool]] = field(default_factory=dict)
     simulated: bool = False  # mock services (--mock): no phone connection
@@ -45,26 +47,42 @@ def _need(service, name):
     return service
 
 
+def _webview_pick_package():
+    """Asks for an SP Flash package in a native open dialog. The path, or None if cancelled."""
+    import webview
+    if not webview.windows:
+        raise ApiError('not_available', 'The file dialog is not available')
+    chosen = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=PACKAGE_FILE_TYPES)
+    if not chosen:
+        return None
+    return str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+
+
 class Api:
-    def __init__(self, services, bus, data_root):
+    def __init__(self, services, bus, data_root, pick_file=None):
         self._services = services
         self._bus = bus
         self._root = Path(data_root)
+        # Opens the package dialog; replaced in tests. None: the pywebview dialog (not in --mock).
+        self._pick_file = pick_file
 
     def get_state(self):
         monitor, jobs = self._services.monitor, self._services.jobs
         devices = list(monitor.devices()) if monitor else []
         device = selected_device(monitor)
         values = settings.load(self._root)
+        dump = self._services.dump
         return {
             'app': {'version': __version__, 'platform': platform.system() or sys.platform,
                     'theme': values['theme'], 'first_run_done': values['first_run_done'],
-                    'adb': values['adb'], 'data_dir': str(self._root),
+                    'adb': values['adb'], 'spflash': values['spflash'], 'data_dir': str(self._root),
                     'simulated': bool(self._services.simulated)},
             'device': device,
             'devices': devices,
             'adb_error': monitor.adb_error() if monitor and hasattr(monitor, 'adb_error') else None,
             'job': jobs.current() if jobs else None,
+            # The SP Flash Tool launcher found from the spflash setting or the usual places, or None.
+            'spflash_tool': dump.tool() if dump else None,
             'recovery': jobs.recovery() if jobs else None,
             # An identity write not verified yet, possibly left by an earlier run of the app.
             'pending_verify': self._services.identity.pending_verify() if self._services.identity else None,
@@ -78,7 +96,7 @@ class Api:
         settings.save(self._root, values)
 
     def update_settings(self, changes):
-        """Saves first_run_done and/or adb (the theme has set_theme); anything else is refused."""
+        """Saves first_run_done, adb and/or spflash (the theme has set_theme); anything else is refused."""
         if not isinstance(changes, dict):
             raise ApiError('invalid_setting', 'Settings must be given as name and value pairs')
         for name, value in changes.items():
@@ -174,6 +192,26 @@ class Api:
             return records.restore_plan(record_id, self._selected(), bool(include_identity))
         except ValueError as exc:
             raise ApiError('restore_refused', str(exc)) from exc
+
+    def dump_support(self):
+        """Whether the factory partitions backup can run on the selected phone, and why not."""
+        return _need(self._services.dump, 'Factory partitions backup').support(self._selected())
+
+    def dump_inspect_package(self, path):
+        """Name, checksum state and factory partition sizes of an SP Flash package (.zip or folder)."""
+        dump = _need(self._services.dump, 'Factory partitions backup')
+        try:
+            return dump.inspect_package(path)
+        except ValueError as exc:
+            raise ApiError('package_refused', str(exc)) from exc
+
+    def pick_package(self):
+        """Asks the user for an SP Flash package; its path, or None if the dialog was cancelled."""
+        if self._pick_file is not None:
+            return self._pick_file()
+        if self._services.simulated:
+            raise ApiError('not_available', 'Choosing a package is not available with simulated devices')
+        return _webview_pick_package()
 
     def _selected(self):
         return selected_device(self._services.monitor)

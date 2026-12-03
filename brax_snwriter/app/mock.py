@@ -4,17 +4,20 @@ BX_MOCK picks what is connected: unset or 'normal' (iodéOS and Ubuntu Touch pho
 'chip' (a powered-off phone seen only by its chip), 'unauthorized', 'baseos' (unsupported OS) or
 'recovery' (normal phones and a simulated recovery lock left by an unfinished identity write).
 """
+import hashlib
 import os
 import time
 from dataclasses import asdict
 from datetime import datetime, timezone
 
-from brax_snwriter import profiles
+from brax_snwriter import profiles, spflash_dump
 from brax_snwriter.app.api import ApiError, Services
 from brax_snwriter.app.bus import activity_event
 from brax_snwriter.app.devices import DeviceSnapshot
 from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
+from brax_snwriter.app.services import dump as dump_jobs
 from brax_snwriter.app.services import identity as identity_jobs
+from brax_snwriter.app.services.dump import DUMP_STEPS, MANUAL_RESTART, DumpService
 from brax_snwriter.app.services.identity import VERIFY_STEPS, WRITE_STEPS, IdentityService, check_write
 from brax_snwriter.app.services.meta import nothing_written
 from brax_snwriter.app.services.records import (ADB_BACKUP_STEPS, BACKUP_STEPS, RESTORE_STEPS, build_plan,
@@ -64,6 +67,10 @@ SCENARIOS = {
 MOCK_RECOVERY = {'job_id': 'mock00000001', 'kind': 'identity.write', 'started': '2026-12-03T09:41:52+00:00',
                  'record_dir': None}
 MOCK_WIFI_MAC, MOCK_BT_MAC = 'D8:3E:EF:00:00:23', 'D8:3E:EF:00:00:B3'
+# Factory partition sizes from the iodéOS 7.10 scatter (hardware-facts).
+MOCK_PARTITION_SIZES = {'proinfo': 0x300000, 'nvcfg': 0x2000000, 'nvdata': 0x4000000, 'nvram': 0x4000000,
+                        'protect1': 0x800000, 'protect2': 0x800000, 'persist': 0x32f8000}
+MOCK_SPFLASH_TOOL = '~/Programs/SP_Flash_Tool_v6.2228/SPFlashToolV6.sh'
 JOB_KINDS = ('read_info', 'write_identity', 'restore', 'flash')
 STEP_SECONDS = 0.3
 
@@ -155,6 +162,7 @@ class MockRecords:
     """In-memory identity backups; plans use the real rules."""
 
     def __init__(self):
+        self._dumps = []  # rows of simulated factory partitions backups
         self._records = {
             '20261130T180200Z-mock00000001': ('2026-11-30T18:02:00+00:00',
                                               _snapshot('BX3TEST000000002', '490154203237518', '356938035643809')),
@@ -170,10 +178,19 @@ class MockRecords:
         rows = [{'id': rid, 'kind': 'identity', 'serial': snap['serial'], 'created': created, 'verified': True,
                  'path': f'~/BraxDeviceToolkit/snapshots/{rid}', 'values': snapshot_summary(snap)}
                 for rid, (created, snap) in self._records.items()]
-        return sorted(rows, key=lambda r: r['created'], reverse=True)
+        return sorted(rows + [dict(r) for r in self._dumps], key=lambda r: r['created'], reverse=True)
 
     def latest_identity(self, serial):
-        return next((r for r in self.list() if r['serial'] == serial), None)
+        return next((r for r in self.list() if r['kind'] == 'identity' and r['serial'] == serial), None)
+
+    def add_dump(self, serial, macs):
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        rid = now.strftime('%Y%m%dT%H%M%SZ') + '-mockdump' + now.strftime('%S%f')[:4]
+        self._dumps.append({'id': rid, 'kind': 'dump', 'serial': serial, 'created': now.isoformat(),
+                            'verified': True, 'path': f'~/BraxDeviceToolkit/dumps/{rid}',
+                            'values': {'Wi-Fi MAC': macs['wifi_mac'], 'Bluetooth MAC': macs['bt_mac'],
+                                       'Partitions': str(len(MOCK_PARTITION_SIZES))}})
+        return rid
 
     def identity_values(self, record_id):
         return snapshot_values(self._records[record_id][1])
@@ -244,6 +261,73 @@ def _records_jobs(records, monitor, step_seconds):
                 'message': 'IMEIs restored and verified after a restart (simulated).'}
 
     return {'records.backup': (backup, False), 'records.restore': (restore, True)}
+
+
+class MockDump(DumpService):
+    """A simulated factory partitions backup: the real support rules, scripted steps and fake MACs."""
+
+    def __init__(self, data_root, records, step_seconds):
+        super().__init__(data_root, adb_path=lambda: 'adb', spflash_path=self._mock_tool)
+        self._data_root = data_root
+        self._records = records
+        self._step_seconds = step_seconds
+
+    def _mock_tool(self):
+        from brax_snwriter.app import settings
+        return settings.load(self._data_root)['spflash'] or MOCK_SPFLASH_TOOL
+
+    def inspect_package(self, path):
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError('Choose an SP Flash package first.')
+        name = path.strip().replace('\\', '/').rsplit('/', 1)[-1]
+        name = name[:-4] if name.lower().endswith('.zip') else name
+        return {'path': path.strip(), 'package_name': name, 'os_hint': spflash_dump._os_hint(name),
+                'verified': None, 'package_verified': False,
+                'warning': 'This package has no checksum file next to it, so it is not verified (simulated).',
+                'partitions': dict(MOCK_PARTITION_SIZES), 'flash_xml': None, 'scatter': None}
+
+    def _pause(self, ctx, seconds=None):
+        time.sleep(self._step_seconds if seconds is None else seconds)
+        if ctx.cancelled:
+            raise JobCancelled()
+
+    def run(self, ctx, device, package_path):
+        support = self.support(device)
+        if not support['supported']:
+            raise ValueError(support['reason'])
+        ctx.step(DUMP_STEPS[0])
+        package = self.inspect_package(package_path)
+        ctx.log({'msg': package['warning'], 'level': 'warn'})
+        self._pause(ctx)
+        ctx.step(DUMP_STEPS[1])
+        if support['restart_needed']:
+            ctx.log({'msg': MANUAL_RESTART + ' (simulated)', 'level': 'warn'})
+            ctx.awaiting_restart(True)
+        else:
+            ctx.log({'msg': 'Restarting the phone into download mode (simulated)'})
+        try:
+            self._pause(ctx)
+        finally:
+            if support['restart_needed']:
+                ctx.awaiting_restart(False)
+        ctx.step(DUMP_STEPS[2])
+        names = list(MOCK_PARTITION_SIZES)
+        for index, name in enumerate(names, 1):
+            self._pause(ctx, self._step_seconds / 2)
+            ctx.log({'msg': f'Read {name} ({index} of {len(names)})'})
+            ctx.progress(round(100 * index / len(names)), 100)
+        ctx.step(DUMP_STEPS[3])
+        self._pause(ctx)
+        macs = {'wifi_mac': MOCK_WIFI_MAC, 'bt_mac': MOCK_BT_MAC}
+        ctx.log({'msg': 'Factory MACs: Wi-Fi …:23, Bluetooth …:B3 (simulated)'})
+        record_id = self._records.add_dump(device['serial'], macs)
+        ctx.step(DUMP_STEPS[4])
+        self._pause(ctx)
+        fake_sha = hashlib.sha256(record_id.encode()).hexdigest()
+        return {'record_id': record_id, 'path': f'~/BraxDeviceToolkit/dumps/{record_id}',
+                'partitions': {n: {'size': s, 'sha256': fake_sha} for n, s in MOCK_PARTITION_SIZES.items()},
+                'macs': macs, 'package_verified': False,
+                'normal_confirmed': None if support['restart_needed'] else True}
 
 
 class MockIdentity(IdentityService):
@@ -353,7 +437,9 @@ def build_services(bus, data_root, step_seconds=STEP_SECONDS, scenario=None):
     identity = MockIdentity(data_root, records, step_seconds)
     registry.update(_records_jobs(records, monitor, step_seconds))
     registry.update(identity_jobs.job_kinds(identity, monitor))
+    dump = MockDump(data_root, records, step_seconds)
+    registry.update(dump_jobs.job_kinds(dump, monitor))
     identity_jobs.announce_pending(identity, bus)
     jobs = MockJobRunner(bus, data_root, MOCK_RECOVERY) if scenario == 'recovery' else JobRunner(bus, data_root)
-    return Services(monitor=monitor, jobs=jobs, identity=identity, records=records, registry=registry,
-                    simulated=True)
+    return Services(monitor=monitor, jobs=jobs, identity=identity, records=records, dump=dump,
+                    registry=registry, simulated=True)
