@@ -33,6 +33,17 @@ class ClosingGuardTests(unittest.TestCase):
             self.assertIn('stays open', warns[-1]['msg'])
         finally:
             gate.set()
+            self.wait_finished()
+
+    def wait_finished(self):
+        # The job writes the activity log in the data root until it reports a final state;
+        # wait for that before the temporary directory is removed.
+        for _ in range(500):
+            job = self.jobs.current()
+            if job is None or job['state'] != 'running':
+                return
+            threading.Event().wait(0.01)
+        self.fail('job did not finish')
 
 
 if __name__ == '__main__':
