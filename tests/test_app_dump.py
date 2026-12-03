@@ -17,7 +17,10 @@ from brax_snwriter.app.devices import DeviceSnapshot
 from brax_snwriter.app.jobs import JobCancelled, JobRunner
 from brax_snwriter.app.services import dump as dump_module
 from brax_snwriter.app.services.dump import DUMP_STEPS, POWER_HINT, DumpService
+from brax_snwriter.app.services import restart
 from brax_snwriter.app.services.records import RecordsService
+from brax_snwriter.app.services.restart import AutoRestart
+from tests.test_app_restart import FakePhone
 
 SERIAL = 'BX3IODEPHONE0001'
 SIZES = {name: 4096 * (i + 1) for i, name in enumerate(spflash_dump.FACTORY_PARTITIONS)}
@@ -341,7 +344,8 @@ class DumpJobTests(DumpTestBase):
         self.assertTrue(ctx.requested)
         self.assertEqual(result['identity_check'], 'single_phone')
         self.assertIn('Restart the phone now: hold Power until it turns off, then it starts again.', self.logged(ctx))
-        self.assertEqual(self.adb.calls, [])
+        # Only the automatic-restart check ran: the phone is not listed by ADB, so it is restarted by hand.
+        self.assertEqual(self.adb.calls, [['/opt/adb', 'devices']])
         self.assertIsNone(result['normal_confirmed'])
         self.assertEqual(tool.events, ['started'])
         self.assertEqual(ctx.steps, list(DUMP_STEPS))
@@ -628,6 +632,138 @@ class DumpJobTests(DumpTestBase):
         result = self.service.run(ctx, iode_device(), str(self.package))
         self.assertFalse(result['normal_confirmed'])
         self.assertIn(POWER_HINT, self.logged(ctx))
+
+
+def wait_for(condition, seconds=2.0):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    return condition()
+
+
+class UbuntuTouchAutoRestartTests(DumpTestBase):
+    """An Ubuntu Touch phone with ADB on: restarted through its session, the manual prompt as fallback."""
+
+    def setUp(self):
+        super().setUp()
+        confirm = mock.patch.object(restart, 'CONFIRM_TIMEOUT', 0.05)
+        confirm.start()
+        self.addCleanup(confirm.stop)
+
+    def service_for(self, phone, reboot_delay=0.01):
+        ctx = FakeCtx()
+        ctx.unlock_flags = []
+        ctx.awaiting_unlock = ctx.unlock_flags.append
+        service = DumpService(self.root, adb_path=lambda: '/opt/adb', spflash_path=lambda: str(self.tool_path),
+                              runner=phone, reboot_delay=reboot_delay, boot_timeout=1, boot_poll=0,
+                              restarter=AutoRestart(phone, poll=0.01, confirm_poll=0.005))
+        return service, ctx
+
+    def test_unlocked_phone_restarts_by_itself_after_the_tool_started(self):
+        phone = FakePhone(locks=(False,), serial=SERIAL)
+        service, ctx = self.service_for(phone)
+        tool = self.fake_tool(wait_reboot=False,
+                              before_connect=lambda: self.assertTrue(wait_for(lambda: phone.rebooted)))
+        result = service.run(ctx, ut_device(), str(self.package), connected=[ut_device()])
+        self.assertTrue(phone.rebooted)
+        self.assertEqual(tool.events, ['started'])
+        self.assertEqual(ctx.restart_flags, [])  # no manual prompt
+        self.assertTrue(ctx.requested)
+        self.assertIn('Restarting the phone', self.logged(ctx))
+        self.assertNotIn('hold Power until', self.logged(ctx))
+        self.assertEqual(result['identity_check'], 'single_phone')
+        self.assertEqual(ctx.steps, list(DUMP_STEPS))
+        for call in phone.calls:  # every phone-facing call names the selected serial
+            self.assertTrue(call[1:] == ['devices'] or call[1:3] == ['-s', SERIAL], call)
+        self.assertEqual(phone.shell_methods().count('Reboot'), 1)
+
+    def test_locked_phone_is_unlocked_before_the_tool_starts(self):
+        phone = FakePhone(locks=(True, True, False), serial=SERIAL)
+        service, ctx = self.service_for(phone)
+        order = []
+        original = ctx.awaiting_unlock
+        ctx.awaiting_unlock = lambda flag: (order.append(('unlock', flag)), original(flag))
+
+        def started():
+            order.append(('tool',))
+            self.assertTrue(wait_for(lambda: phone.rebooted))
+        self.fake_tool(wait_reboot=False, before_connect=started)
+        service.run(ctx, ut_device(), str(self.package), connected=[ut_device()])
+        self.assertEqual(order, [('unlock', True), ('unlock', False), ('tool',)])
+        self.assertIn("Unlock the phone's screen; it will restart automatically.", self.logged(ctx))
+        self.assertEqual(ctx.restart_flags, [])
+
+    def test_phone_that_stays_gets_the_manual_prompt(self):
+        phone = FakePhone(locks=(False,), reboot_works=False, serial=SERIAL)
+        service, ctx = self.service_for(phone)
+        self.fake_tool(wait_reboot=False,
+                       before_connect=lambda: self.assertTrue(wait_for(lambda: True in ctx.restart_flags)))
+        service.run(ctx, ut_device(), str(self.package), connected=[ut_device()])
+        self.assertEqual(ctx.restart_flags, [True, False])
+        text = self.logged(ctx)
+        self.assertLess(text.index('The phone did not restart by itself'), text.index(dump_module.MANUAL_RESTART))
+
+    def test_unlock_timeout_keeps_the_manual_prompt(self):
+        phone = FakePhone(locks=(True,), serial=SERIAL)
+        service, ctx = self.service_for(phone)
+        self.fake_tool(wait_reboot=False)
+        with mock.patch.object(restart, 'UNLOCK_TIMEOUT', 0.05):
+            service.run(ctx, ut_device(), str(self.package), connected=[ut_device()])
+        self.assertNotIn('Reboot', phone.shell_methods())
+        self.assertEqual(ctx.unlock_flags, [True, False])
+        self.assertEqual(ctx.restart_flags, [True, False])
+        self.assertIn(dump_module.MANUAL_RESTART, self.logged(ctx))
+
+    def test_cancel_during_the_unlock_wait_restarts_nothing(self):
+        ctx_box = []
+        phone = FakePhone(locks=(True,), serial=SERIAL,
+                          on_lock_check=lambda: ctx_box and setattr(ctx_box[0], 'cancelled', True))
+        service, ctx = self.service_for(phone)
+        ctx_box.append(ctx)
+        tool = self.fake_tool(wait_reboot=False)
+        with self.assertRaises(JobCancelled):
+            service.run(ctx, ut_device(), str(self.package), connected=[ut_device()])
+        self.assertFalse(tool.called)
+        self.assertNotIn('Reboot', phone.shell_methods())
+        self.assertEqual(ctx.restart_flags, [])
+        self.assertFalse(ctx.requested)
+        self.assertEqual(ctx.unlock_flags, [True, False])
+
+    def test_cancel_after_the_tool_started_restarts_nothing(self):
+        phone = FakePhone(locks=(False,), serial=SERIAL)
+        service, ctx = self.service_for(phone, reboot_delay=0.1)
+
+        def cancel():
+            ctx.cancelled = True
+        self.fake_tool(cancel_after_start=cancel)
+        with self.assertRaises(JobCancelled):
+            service.run(ctx, ut_device(), str(self.package), connected=[ut_device()])
+        time.sleep(0.15)
+        self.assertNotIn('Reboot', phone.shell_methods())
+        self.assertFalse(ctx.requested)
+        self.assertEqual(ctx.restart_flags, [])
+        self.assertNotIn(POWER_HINT, self.logged(ctx))
+
+    def test_no_restart_or_prompt_once_the_read_started(self):
+        # The phone reached download mode before the restart delay ran out (it was restarted another way).
+        phone = FakePhone(locks=(False,), serial=SERIAL)
+        service, ctx = self.service_for(phone, reboot_delay=0.05)
+        self.fake_tool(wait_reboot=False, after_connect=lambda: time.sleep(0.1))
+        service.run(ctx, ut_device(), str(self.package), connected=[ut_device()])
+        time.sleep(0.05)
+        self.assertNotIn('Reboot', phone.shell_methods())
+        self.assertEqual(ctx.restart_flags, [])
+        self.assertFalse(ctx.requested)
+
+    def test_single_phone_rule_still_comes_first(self):
+        phone = FakePhone(locks=(False,), serial=SERIAL)
+        service, ctx = self.service_for(phone)
+        tool = self.fake_tool(wait_reboot=False)
+        with self.assertRaises(ValueError):
+            service.run(ctx, ut_device(), str(self.package),
+                        connected=[ut_device(), iode_device(serial='BX3OTHERPHONE002')])
+        self.assertFalse(tool.called)
+        self.assertEqual(phone.calls, [])
 
 
 if __name__ == '__main__':

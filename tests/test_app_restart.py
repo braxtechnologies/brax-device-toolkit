@@ -50,7 +50,8 @@ class FakePhone:
     """subprocess.run stand-in for adb with an Ubuntu Touch phone behind it."""
 
     def __init__(self, locks=(False,), listed=True, reboot_works=True, gone_after=1, reboot_code=0,
-                 devices_code=0, on_lock_check=None):
+                 devices_code=0, on_lock_check=None, serial=SERIAL):
+        self.serial = serial
         self.locks = list(locks)        # successive IsLocked answers (True/False/None); the last one repeats
         self.listed = listed
         self.reboot_works = reboot_works
@@ -72,9 +73,9 @@ class FakePhone:
                 self._after += 1
                 if self._after >= self.gone_after:
                     self.listed = False
-            rows = [f'{OTHER}\tdevice'] + ([f'{SERIAL}\tdevice'] if self.listed else [])
+            rows = [f'{OTHER}\tdevice'] + ([f'{self.serial}\tdevice'] if self.listed else [])
             return subprocess.CompletedProcess(argv, 0, 'List of devices attached\n' + '\n'.join(rows) + '\n', '')
-        assert argv[1:4] == ['-s', SERIAL, 'shell'], argv
+        assert argv[1:4] == ['-s', self.serial, 'shell'], argv
         method = argv[4].rsplit('.', 1)[-1]
         if method == 'IsLocked':
             if self.on_lock_check:

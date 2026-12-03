@@ -183,7 +183,8 @@ class JobRunner:
                     note = f' (recovery marker could not be removed: {exc})'
             finally:
                 self._job.update(state=state, result=result, error=error, awaiting_restart=False,
-                                 awaiting_unlock=False, record_dir=str(ctx.record_dir) if ctx.record_dir else None, **extra)
+                                 awaiting_unlock=False,
+                                 record_dir=str(ctx.record_dir) if ctx.record_dir else None, **extra)
                 msg = {'done': f'Finished {kind}', 'cancelled': f'Cancelled {kind}'}.get(state) \
                     or f'Failed {kind}: {error}'
                 self._publish(msg + note, state)

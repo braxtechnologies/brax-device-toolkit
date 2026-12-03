@@ -2,7 +2,9 @@
 
 The vendor SP Flash Tool reads the factory partitions (spflash_dump.FACTORY_PARTITIONS) while the
 phone is in download mode. The tool waits for the phone; this job restarts it there with
-`adb reboot` (or asks the user to restart it by hand on firmware without ADB). The config holds
+`adb reboot`. Firmware without ADB in its profile (Ubuntu Touch) is restarted through its session
+when developer mode makes it reachable over ADB and its screen is unlocked (services/restart);
+otherwise, or when that restart is not confirmed, the user is asked to restart it by hand. The config holds
 only reads and a final reboot, and the engine refuses anything else, so nothing is ever written to
 the phone. The job is registered as read-only, so it leaves no recovery lock.
 
@@ -26,6 +28,7 @@ from pathlib import Path
 from brax_snwriter import adb_identity, nv_macs, spflash_dump
 from brax_snwriter.app.jobs import JobCancelled
 from brax_snwriter.app.paths import new_record_path
+from brax_snwriter.app.services import restart
 from brax_snwriter.app.services.meta import monitor_paused, profile_for
 from brax_snwriter.app.services.records import mask_mac
 from brax_snwriter.app.services.selection import selected_device
@@ -93,7 +96,7 @@ class DumpService:
     """Runs the factory partitions backup. Every phone-facing call can be replaced in tests."""
 
     def __init__(self, data_root, adb_path=lambda: None, spflash_path=lambda: None, *, runner=subprocess.run,
-                 reboot_delay=REBOOT_DELAY, boot_timeout=BOOT_TIMEOUT, boot_poll=BOOT_POLL):
+                 reboot_delay=REBOOT_DELAY, boot_timeout=BOOT_TIMEOUT, boot_poll=BOOT_POLL, restarter=None):
         self._root = Path(data_root)
         self._dumps = self._root / 'dumps'
         self._adb_path = adb_path
@@ -102,6 +105,7 @@ class DumpService:
         self._reboot_delay = reboot_delay
         self._boot_timeout = boot_timeout
         self._boot_poll = boot_poll
+        self._restarter = restarter or restart.AutoRestart(runner)
 
     def tool(self):
         """The resolved SP Flash Tool launcher, or None."""
@@ -178,8 +182,8 @@ class DumpService:
         os.chmod(out_dir, 0o700)
         ctx.record_dir = out_dir
         try:
-            outputs, macs, check = self._dump_into(ctx, tool, out_dir, package, profile, adb, serial, names, sizes,
-                                                   phone_bt)
+            outputs, macs, check = self._dump_into(ctx, tool, out_dir, package, device, profile, adb, serial, names,
+                                                   sizes, phone_bt)
             manifest = {'serial': serial, 'fingerprint': device.get('fingerprint'), 'profile': profile.name,
                         'package': {'path': package['path'], 'name': package['package_name'],
                                     'sha256_verified': package['package_verified']},
@@ -213,7 +217,7 @@ class DumpService:
                 'package_verified': package['package_verified'], 'normal_confirmed': normal,
                 'identity_check': check}
 
-    def _dump_into(self, ctx, tool, out_dir, package, profile, adb, serial, names, sizes, phone_bt):
+    def _dump_into(self, ctx, tool, out_dir, package, device, profile, adb, serial, names, sizes, phone_bt):
         """Reads into out_dir and checks the images: (outputs, macs, identity_check). Raises on any mismatch."""
         log_dir = out_dir / 'spflash-logs'
         log_dir.mkdir(mode=0o700)
@@ -226,7 +230,17 @@ class DumpService:
 
         # 1-2: Restart to download mode, Read partitions.
         ctx.step(DUMP_STEPS[1])
-        self._read(ctx, tool, config_path, out_dir, log_dir, package['flash_xml'], profile, adb, serial, sizes)
+        auto = None
+        if not adb:
+            # Ubuntu Touch with ADB on restarts by itself once its screen is unlocked; wait for that
+            # before the tool starts, so the tool's connect timeout is not spent on it.
+            ut_adb = self._adb_path()
+            if self._restarter.ready(ctx, device, ut_adb, unlock_timeout=restart.UNLOCK_TIMEOUT):
+                auto = (device, ut_adb)
+            if ctx.cancelled:
+                raise JobCancelled()
+        self._read(ctx, tool, config_path, out_dir, log_dir, package['flash_xml'], profile, adb, serial, sizes,
+                   auto)
 
         # 3: Verify & save.
         ctx.step(DUMP_STEPS[3])
@@ -266,7 +280,8 @@ class DumpService:
         ctx.log({'msg': f'The dump matches the selected phone (Bluetooth MAC {mask_mac(dumped)})', 'level': 'ok'})
         return CHECK_MATCHED
 
-    def _read(self, ctx, tool, config_path, out_dir, log_dir, flash_xml, profile, adb, serial, sizes):
+    def _read(self, ctx, tool, config_path, out_dir, log_dir, flash_xml, profile, adb, serial, sizes, auto=None):
+        """Runs the tool. auto=(device, adb) restarts a phone without ADB in its profile through its session."""
         names = list(sizes)
         total = sum(sizes.values()) or 1
         state = {'done': 0, 'reading': False, 'restart_asked': False, 'waiting': False, 'shown': -1}
@@ -333,9 +348,41 @@ class DumpService:
                 ctx.log({'msg': f'adb reboot failed. {MANUAL_RESTART}', 'level': 'warn'})
                 ctx.awaiting_restart(True)
 
+        def auto_restart_later():
+            """Ubuntu Touch with ADB: the session restart, else the manual prompt (never once reading)."""
+            if stop.wait(self._reboot_delay):
+                return
+            device, ut_adb = auto
+
+            def may_reboot():
+                with lock:
+                    if ctx.cancelled or stop.is_set() or state['reading']:
+                        return False
+                    state['restart_asked'] = True
+                    return True
+
+            def gone():
+                with lock:
+                    if state['reading']:
+                        return True
+                return self._restarter.adb_gone(ut_adb, serial)
+
+            if self._restarter.auto_restart(ctx, device, ut_adb, gone=gone, unlock_timeout=restart.RELOCK_TIMEOUT,
+                                            confirm_timeout=restart.CONFIRM_TIMEOUT, may_reboot=may_reboot,
+                                            stop=stop):
+                return
+            with lock:
+                if ctx.cancelled or stop.is_set() or state['reading']:
+                    return
+                state['waiting'] = True
+                ctx.restart_requested()
+                ctx.log({'msg': MANUAL_RESTART, 'level': 'warn'})
+                ctx.awaiting_restart(True)
+
         def on_started():
-            if adb:
-                thread = threading.Thread(target=reboot_later, name='dump-adb-reboot', daemon=True)
+            if adb or auto:
+                target = reboot_later if adb else auto_restart_later
+                thread = threading.Thread(target=target, name='dump-reboot', daemon=True)
                 timer.append(thread)
                 thread.start()
             else:
