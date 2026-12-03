@@ -1,6 +1,8 @@
 // Identity (Identity.dc.html, without the Expert parts): prepare in service mode, edit the values
 // (prefilled from this phone's backup), review, type WRITE, write & read back, restart & verify.
 // The prepared phone, port and profile stay in Python; this screen only sends values.
+// On iodéOS (records_support().method === 'adb') there is no service mode: the screen shows the
+// identity read over USB debugging instead, read-only, and never calls identity_status/identity_review.
 import { useEffect, useState } from '../../vendor/hooks.mjs';
 import { html } from '../html.js';
 import { bridge } from '../bridge.js';
@@ -282,7 +284,100 @@ function DoneView({ result, onDone }) {
     </div>`;
 }
 
+// Must match ADB_BACKUP_STEPS in app/services/records.py.
+const ADB_STEPS = ['Read identity', 'Save backup'];
+const IODEOS_NOTE = 'Writing identity is not available on iodéOS: it has no service mode. Keep this backup safe.';
+
+function IodeosIdentity() {
+  const s = useStore();
+  const [latest, setLatest] = useState(undefined);
+  const [error, setError] = useState(null);
+  const [dismissed, setDismissed] = useState(null);
+  const job = s.job && s.job.kind === 'records.backup' ? s.job : null;
+  const busy = !!(s.job && s.job.state === 'running');
+  const serial = s.device ? s.device.serial : null;
+
+  useEffect(() => {
+    let live = true;
+    bridge.call('latest_identity', serial)
+      .then((r) => { if (live) setLatest(r || null); })
+      .catch((e) => { if (live) { setLatest(null); setError(errorText(e)); } });
+    return () => { live = false; };
+  }, [serial, job && job.state]);
+
+  const read = () => {
+    setError(null);
+    bridge.call('start_job', 'records.backup', {}).catch((e) => setError(errorText(e)));
+  };
+  const showJob = job && dismissed !== job.id;
+  const at = job ? Math.max(0, ADB_STEPS.indexOf(job.step)) : 0;
+  const running = job && job.state === 'running';
+  const values = latest && latest.values ? latest.values : {};
+
+  return html`
+    <div class="col tight">
+      <span class="eyebrow">— Identity</span>
+      <h1 class="h1">Identity on iodéOS (read-only)</h1>
+    </div>
+    ${error ? html`<${Note} tone="risk">${error}<//>` : null}
+    ${showJob ? html`
+      <div class="card sel">
+        <div class="row"><span class="h3 grow">Reading identity</span>${running ? html`<span class="spin"></span>` : null}</div>
+        <${Stepper} steps=${ADB_STEPS} current=${job.state === 'done' ? ADB_STEPS.length : at}
+          failedAt=${job.state === 'failed' || job.state === 'cancelled' ? at : null} />
+        ${job.state === 'failed' ? html`<${Note} tone="risk" title="Stopped. Nothing was written to the phone.">${failure(job)}<//>` : null}
+        ${job.state === 'cancelled' ? html`<${Note} tone="warn" title="Cancelled.">Nothing on the phone was changed.<//>` : null}
+        ${job.state === 'done' ? html`<${Note} tone="ok" title="Backup saved.">The identity was read over USB debugging and saved on this PC.<//>` : null}
+        <div class="row">
+          ${running ? html`<button type="button" class="btn ghost s" onClick=${() => bridge.call('cancel_job', job.id).catch(() => {})}>Cancel</button>`
+            : html`<button type="button" class="btn s" onClick=${() => setDismissed(job.id)}>Close</button>`}
+        </div>
+      </div>` : null}
+    <div class="grid2">
+      <div class="card">
+        <div class="row"><span class="cap grow">Latest backup of this phone</span>
+          ${latest ? html`<${Pill} tone=${latest.verified ? 'ok' : 'risk'}>${latest.verified ? 'Verified' : 'Checksum mismatch'}<//>`
+            : latest === null ? html`<${Pill} tone="warn">Not backed up<//>` : null}</div>
+        ${latest === undefined ? html`<span class="sm t4">Loading…</span>` : null}
+        ${latest === null ? html`<span class="sm">There is no identity backup of this phone on this PC yet.</span>` : null}
+        ${latest ? html`
+          <dl class="kv" style="margin: 0">
+            ${Object.keys(values).map((k) => html`<span class="k">${k}</span><span><span class="v">${values[k]}</span></span>`)}
+            <span class="k">Saved</span><span class="t1">${when(latest.created)}</span>
+          </dl>` : null}
+        <span class="sp"></span>
+        <div class="row wrap">
+          <button type="button" class=${`btn ${latest ? 'ghost' : 'primary'} s ${busy ? 'off' : ''}`} disabled=${busy} onClick=${read}>
+            Read identity now</button>
+          ${latest ? html`<button type="button" class="btn ghost s"
+            onClick=${() => bridge.call('open_folder', `snapshots/${latest.id}`).catch(() => {})}>Open folder</button>` : null}
+        </div>
+      </div>
+      <div class="col">
+        <${Note} tone="info" title="Read-only.">${IODEOS_NOTE}<//>
+        <span class="xs t4">Reading uses USB debugging; the phone does not restart. Each read is saved as a new backup.</span>
+      </div>
+    </div>`;
+}
+
+/** Identity: the read-only iodéOS view, or the service mode write flow. */
 export function Identity() {
+  const s = useStore();
+  const [support, setSupport] = useState(undefined);
+  const serial = s.device ? s.device.serial : null;
+  useEffect(() => {
+    let live = true;
+    bridge.call('records_support')
+      .then((r) => { if (live) setSupport(r || null); })
+      .catch(() => { if (live) setSupport(null); });
+    return () => { live = false; };
+  }, [serial, s.device && s.device.supported, s.device && s.device.profile]);
+  if (support === undefined) return html`<span class="sm t4">Loading…</span>`;
+  if (support && support.method === 'adb') return html`<${IodeosIdentity} />`;
+  return html`<${MetaIdentity} />`;
+}
+
+function MetaIdentity() {
   const s = useStore();
   const [status, setStatus] = useState(null);
   const [values, setValues] = useState({});

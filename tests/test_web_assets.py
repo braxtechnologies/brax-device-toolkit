@@ -1,4 +1,7 @@
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -68,6 +71,57 @@ class WebAssetsTests(unittest.TestCase):
         for name in ('NoDevice', 'ChipOnly', 'WrongMode', 'Unsupported', 'Recovery'):
             self.assertTrue((WEB / 'js' / 'screens' / 'states' / f'{name}.js').is_file(), name)
             self.assertIn(f"'./screens/states/{name}.js'", app, name)
+
+    def test_changed_modules_parse(self):
+        # The modules changed for the iodéOS identity backup and the factory partitions backup parse
+        # as ES modules (node --check), when node is installed.
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        for name in ('screens/Backup.js', 'screens/Identity.js', 'screens/Settings.js', 'mock.js', 'store.js',
+                     'components/RestartHint.js'):
+            source = WEB / 'js' / name
+            self.assertTrue(source.is_file(), name)
+            with tempfile.TemporaryDirectory() as tmp:
+                copy = Path(tmp) / (source.stem + '.mjs')
+                copy.write_text(source.read_text(encoding='utf-8'), encoding='utf-8')
+                done = subprocess.run([node, '--check', str(copy)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, f'{name}: {done.stderr}')
+
+    def test_backup_screen_uses_the_dump_api(self):
+        backup = (WEB / 'js' / 'screens' / 'Backup.js').read_text(encoding='utf-8')
+        for needle in ("'records.dump'", "'pick_package'", "'dump_inspect_package'", "'dump_support'",
+                       'awaiting_restart', "'not_available'", 'Choose SP Flash package…',
+                       'Factory partitions backup', 'Factory partitions',
+                       'Reads the identity over USB debugging; the phone does not restart.',
+                       'Nothing was saved as a verified backup. Partial files are in the dump folder.'):
+            self.assertIn(needle, backup, needle)
+        for step in ('Prepare SP Flash Tool', 'Restart to download mode', 'Read partitions', 'Verify & save',
+                     'Back to normal'):
+            self.assertIn(f"'{step}'", backup, step)
+
+    def test_identity_screen_branches_on_adb(self):
+        identity = (WEB / 'js' / 'screens' / 'Identity.js').read_text(encoding='utf-8')
+        self.assertIn("method === 'adb'", identity)
+        self.assertIn('Identity on iodéOS (read-only)', identity)
+        self.assertIn('Read identity now', identity)
+        self.assertIn('Writing identity is not available on iodéOS: it has no service mode. Keep this backup safe.',
+                      identity)
+
+    def test_settings_screen_sets_the_spflash_folder(self):
+        settings = (WEB / 'js' / 'screens' / 'Settings.js').read_text(encoding='utf-8')
+        self.assertIn('spflash', settings)
+        self.assertIn('spflash_tool', settings)
+        self.assertIn('SP Flash Tool folder', settings)
+        self.assertIn('Detected:', settings)
+
+    def test_mock_supports_the_dump_api(self):
+        mock = (WEB / 'js' / 'mock.js').read_text(encoding='utf-8')
+        for method in ('dump_support', 'dump_inspect_package', 'pick_package', 'start_job', 'cancel_job',
+                       'records_list', 'records_restore_plan'):
+            self.assertRegex(mock, rf'\b{method}: async', method)
+        for needle in ("'records.dump'", "method: 'adb'", 'D8:3E:EF:00:00:23', 'D8:3E:EF:00:00:B3', 'spflash_tool'):
+            self.assertIn(needle, mock, needle)
 
     def test_fonts_are_open(self):
         css = (WEB / 'styles' / 'toolkit.css').read_text(encoding='utf-8')

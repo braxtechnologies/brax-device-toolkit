@@ -1,9 +1,9 @@
-// Settings & About (Settings.dc.html): theme, data folder, ADB program and About. The update
+// Settings & About (Settings.dc.html): theme, data folder, ADB program, SP Flash Tool folder and About. The update
 // channel, toolkit updates and Expert mode are not part of this build.
 import { useEffect, useState } from '../../vendor/hooks.mjs';
 import { html } from '../html.js';
 import { bridge } from '../bridge.js';
-import { setTheme, updateSettings, useStore } from '../store.js';
+import { refreshState, setTheme, updateSettings, useStore } from '../store.js';
 import { errorText } from '../format.js';
 import { Note } from '../components/Note.js';
 import { Pill } from '../components/Pill.js';
@@ -27,6 +27,32 @@ function AdbSetting({ saved }) {
         onInput=${(e) => { setValue(e.currentTarget.value); setStatus(null); }} />
       <button type="button" class=${`btn s ${changed ? '' : 'off'}`} disabled=${!changed} onClick=${save}>Save</button>
     </div>
+    ${status ? html`<${Note} tone=${status.tone}>${status.text}<//>` : null}`;
+}
+
+// The SP Flash Tool used by the factory partitions backup. Detected comes from get_state.spflash_tool.
+function SpflashSetting({ saved, detected }) {
+  const [value, setValue] = useState(saved);
+  const [status, setStatus] = useState(null); // {tone, text}
+  useEffect(() => setValue(saved), [saved]);
+  const changed = value.trim() !== saved;
+  const save = () => {
+    setStatus(null);
+    updateSettings({ spflash: value.trim() })
+      .then(refreshState)
+      .then(() => setStatus({ tone: 'ok', text: 'Saved.' }))
+      .catch((e) => setStatus({ tone: 'risk', text: errorText(e) }));
+  };
+  return html`
+    <div class="col tight"><span class="h3">SP Flash Tool folder</span>
+      <span class="xs t4">Used by the factory partitions backup. Leave empty to look in the usual places on this PC.</span></div>
+    <div class="row">
+      <input class="input grow" type="text" aria-label="SP Flash Tool folder" value=${value} placeholder="Found automatically"
+        onInput=${(e) => { setValue(e.currentTarget.value); setStatus(null); }} />
+      <button type="button" class=${`btn s ${changed ? '' : 'off'}`} disabled=${!changed} onClick=${save}>Save</button>
+    </div>
+    <span class="xs t4">Detected: ${detected ? html`<span class="v" style="white-space: normal">${detected}</span>`
+      : 'SP Flash Tool not found'}</span>
     ${status ? html`<${Note} tone=${status.tone}>${status.text}<//>` : null}`;
 }
 
@@ -66,6 +92,8 @@ export function Settings() {
         ${error ? html`<${Note} tone="risk">${error}<//>` : null}
         <hr class="hr" />
         <${AdbSetting} saved=${app.adb || ''} />
+        <hr class="hr" />
+        <${SpflashSetting} saved=${app.spflash || ''} detected=${s.spflash_tool} />
         <hr class="hr" />
         <div class="row wrap"><span class="col tight grow"><span class="h3">Telemetry</span><span class="xs t4">There is none. No account. No tracking. No uploads.</span></span>
           <${Pill} tone="ok">Off · can't be turned on<//></div>

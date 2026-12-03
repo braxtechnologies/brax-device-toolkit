@@ -7,7 +7,8 @@ const ACTIVITY_LIMIT = 500;
 
 let state = {
   // first_run_done, adb and data_dir come from settings.json and the data root.
-  app: { version: '', platform: '', theme: 'light', first_run_done: true, adb: '', data_dir: '', simulated: false },
+  app: { version: '', platform: '', theme: 'light', first_run_done: true, adb: '', spflash: '', data_dir: '',
+    simulated: false },
   loaded: false,
   // 'pywebview', 'mock' (preview asked for with ?mock) or 'missing' (no Python side); null until known.
   backend: null,
@@ -15,6 +16,8 @@ let state = {
   devices: [],
   // Why ADB could not list phones (not found or failed), or null.
   adb_error: null,
+  // The SP Flash Tool launcher found from the spflash setting or the usual places, or null.
+  spflash_tool: null,
   job: null,
   recovery: null,
   // An identity write not verified yet ({serial, values, record, saved, earlier_run, unreadable}), or null.
@@ -53,7 +56,7 @@ export function setTheme(theme) {
   bridge.call('set_theme', theme).catch(() => {});
 }
 
-/** Saves whitelisted settings (first_run_done, adb); rejects with {code, message}. */
+/** Saves whitelisted settings (first_run_done, adb, spflash); rejects with {code, message}. */
 export async function updateSettings(changes) {
   await bridge.call('update_settings', changes);
   setState({ app: { ...state.app, ...changes } });
@@ -102,6 +105,7 @@ export async function refreshState() {
       device: snapshot.device,
       devices: snapshot.devices || [],
       adb_error: snapshot.adb_error || null,
+      spflash_tool: snapshot.spflash_tool || null,
       job: snapshot.job,
       recovery: snapshot.recovery,
       pending_verify: snapshot.pending_verify || null,
