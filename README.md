@@ -1,27 +1,28 @@
 # Brax Device Toolkit
 
-A Windows app for maintaining a supported BraX3 phone. It guides you through
-checking the USB connection, repairing assigned serial numbers and IMEIs, and
-backing up or restoring those device records. You can also manage supported
-Bluetooth and Wi-Fi factory addresses and download OS packages.
+A desktop app (Windows and Linux) for maintaining a supported BraX3 phone. It
+detects the phone, shows which operating system it runs, and backs up, restores,
+writes and verifies the phone's identity records.
 
-**This is a preview release. OS installation and formatting are currently
-disabled while device-to-firmware compatibility checks are being completed.**
-You can check a connection, download an OS package and review it, but the app
-will not flash it.
+**This is the 0.1.0-beta (M1) preview.** The window is a new interface; OS
+installation, formatting and PC setup are not part of this build.
 
-## What can I use it for?
+## What 0.1.0-beta M1 can do
 
-| Task | Current support |
+| Area | Status in this build |
 | --- | --- |
-| Repair serial numbers, IMEIs and Bluetooth/Wi-Fi factory addresses | BraX3 running BaseOS build 58 / P18 only; other models and OS versions are not supported for these writes |
-| Back up and restore device records | Saves supported factory records locally; this is not a backup of photos, apps or the whole phone |
-| Check the phone's connection | Detect Android or META service mode and guide supported mode changes |
-| Prepare an OS installation | Check the Android connection, choose and download a package, verify its download checksum and review the operation |
-| Install or format an OS | Unavailable in this release, including Download Only, Firmware Upgrade and format modes |
+| Supported phone | BraX3 only. Any other phone is shown as unsupported. |
+| OS detection | iodéOS and Ubuntu Touch are detected. Any other OS gets an Unsupported state with its reason. |
+| Identity backup, restore, write and verify (IMEI) on Ubuntu Touch | Available |
+| Identity backup, restore, write and verify on iodéOS | Implemented, pending verification on real hardware |
+| Install OS, PC Setup, Rescue and Logs bundle | Not in this build; they come in later beta builds |
+| Home, first run, Logs and Settings (light or dark theme) | Available |
 
-Use repair functions only with the identifiers assigned to that phone. The app
-does not allocate new IMEIs or generate production identifiers.
+The app does not allocate new IMEIs or generate production identifiers; use only
+the identifiers assigned to the phone. Identity backups are saved locally and are
+not a backup of photos, apps or the whole phone. Only one device operation runs at
+a time, and an operation that does not finish leaves a recovery lock that must be
+resolved before the next write.
 
 ## Download and start
 
@@ -30,8 +31,7 @@ does not allocate new IMEIs or generate production identifiers.
 2. Download `BraxDeviceToolkit-Windows.exe`, or download and extract the entire
    portable ZIP, then run `BraxRepairTool/BraxRepairTool.exe`.
 3. If using the ZIP, keep the `_internal` folder beside the executable.
-4. Follow the numbered steps in the app. Later steps unlock after the preceding
-   checks succeed.
+4. Connect the phone and follow the screens in the app.
 
 Python is included; you do not need to install it. The Windows builds are
 currently unsigned.
@@ -40,42 +40,31 @@ currently unsigned.
 
 | Requirement | What it is used for |
 | --- | --- |
-| Windows PC and a USB data cable | Run the app and connect the phone |
-| Android platform-tools, including ADB | Identify a phone running Android, guide supported mode changes and check it after restarting |
-| Appropriate phone USB drivers | Let Windows communicate with Android, META service mode and powered-off flash interfaces; these are separate connections |
-| USB debugging enabled and authorized | Let this computer communicate with the phone through ADB |
-| Assigned device identifiers | Supply the serial number, IMEIs or factory addresses for a repair |
-| SP Flash Tool for Windows and an appropriate OS package | External flashing prerequisites; installing them does not enable the currently blocked flash operations |
+| Windows PC (or Linux) and a USB data cable | Run the app and connect the phone |
+| Android platform-tools, including ADB | Identify a phone running Android or Ubuntu Touch |
+| USB debugging enabled and authorized | Let this computer talk to the phone through ADB |
+| Microsoft Edge WebView2 runtime (Windows) | Draws the app window; present on current Windows 10/11 |
+| Assigned device identifiers | Supply the IMEIs for a write |
 
-ADB, USB drivers, SP Flash Tool and OS images are separate downloads. Extract
-platform-tools completely and select its `adb.exe` in the app. Keep its companion
-DLLs. A working ADB connection does not establish that the META or flash drivers
-are also working.
-
-The **Install OS** page can check the
-[Brax flash-tool download folder](https://download.os-source.co/brax3/flash-tool/)
-for a compatible Windows ZIP and checksum. If no Windows package is available,
-the app explains that. You can also select an existing `SPFlashToolV6.exe`
-installation. Keep the complete vendor folder: the executable alone is not enough.
+ADB and USB drivers are separate downloads. Extract platform-tools completely and
+keep its companion DLLs.
 
 ## Using the app
 
-Read the [step-by-step user guide](WINDOWS-REPAIR-APP.md) for connection setup,
-repairs, backups, restoring records and OS preparation.
-
-Use **Advanced tools → Open records** to find saved backups and
-operation results. Keep backups private and retain them until you
-have checked the result after restarting the phone.
+Saved backups and operation records live in `~/BraxDeviceToolkit`
+(`%USERPROFILE%\BraxDeviceToolkit` on Windows). Keep backups private and retain them
+until you have checked the result after restarting the phone. The older
+[Windows guide](WINDOWS-REPAIR-APP.md) describes the previous interface and is
+being rewritten for the beta.
 
 ## Linux (Debian, Ubuntu, Mint)
 
-The app also runs from source on Linux, with the same supported phones and safety
-checks. Run `./linux/setup.sh` and then `./linux/brax-device-toolkit`. Linux uses `adb`,
-`/dev/ttyACM*` ports, udev rules and the Linux build of SP Flash Tool. See the
-[Linux guide](LINUX.md). Connection checks and native storage inspection have
-passed on a BraX3 from Linux; repair and installation flows are not yet verified there.
+Run `./linux/setup.sh` and then `./linux/brax-device-toolkit`. Linux uses `adb`,
+`/dev/ttyACM*` ports and udev rules. See the [Linux guide](LINUX.md). Connection
+checks and native storage inspection have passed on a BraX3 from Linux; the
+identity flows are not yet verified on hardware there.
 
-See [UBUNTU-TOUCH.md](UBUNTU-TOUCH.md) for IMEI service on a BraX3 running Ubuntu Touch (command line only).
+See [UBUNTU-TOUCH.md](UBUNTU-TOUCH.md) for IMEI service on a BraX3 running Ubuntu Touch.
 
 ## For contributors
 
@@ -85,7 +74,7 @@ path. A full 23-image transfer and readback passed on the test BraX3, and the us
 confirmed BaseOS setup after reboot. It still needs the compatible vendor Download Agent and
 USB driver. Other firmware packages and phone models are not validated.
 
-Use Windows and Python 3.13 with Tk support:
+Use Python 3.13 (Windows for the packaged build). The window uses pywebview:
 
 ```powershell
 python -m venv .venv
@@ -95,8 +84,8 @@ python -m venv .venv
 .\build-repair-exe.ps1 -Python .\.venv\Scripts\python.exe
 ```
 
-`requirements.txt` contains the runtime dependency (pyserial, for USB serial
-communication). `requirements-build.txt` adds PyInstaller to create Windows
+`requirements.txt` contains the runtime dependencies (pyserial for USB serial
+communication, pywebview with Qt on Linux and pythonnet on Windows). `requirements-build.txt` adds PyInstaller to create Windows
 executables. Neither file is needed by users running the packaged app.
 
 Protocol regression data lives in `tests/fixtures`; it checks packet encoding and

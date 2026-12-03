@@ -1,9 +1,11 @@
 # Using Brax Device Toolkit on Linux
 
 The toolkit runs from source on Debian, Ubuntu and Linux Mint (x86-64). It's the same
-app as the Windows build, with the same supported phones and the same safety checks.
-Use the [Windows guide](WINDOWS-REPAIR-APP.md) for the workflow itself. This page covers only what's
-different on Linux.
+app as the Windows build (0.1.0-beta M1), with the same supported phone (BraX3) and
+the same safety checks. iodéOS and Ubuntu Touch are detected; identity backup,
+restore, write and verify are available on Ubuntu Touch (IMEI) and pending hardware
+verification on iodéOS. Install OS, PC Setup, Rescue and the Logs bundle come in
+later beta builds. This page covers setup and what's different on Linux.
 
 **Status:** Linux support is new. On November 18, 2026, these steps passed on a
 BraX3 running BaseOS 1.0 (Android 16), connected to a Linux Mint 22.3 PC at USB 2
@@ -17,7 +19,7 @@ high speed:
   eMMC and its 68-partition table were read, and the reboot command was accepted.
   The phone then booted normally.
 
-Not yet verified from Linux: META entry and return, identifier repair and record
+Not yet verified from Linux with this build: identity backup, restore and write on iodéOS, META entry and return, identifier repair and record
 backup (these need BaseOS build 58 / P18), native BaseOS installation and SP Flash
 Tool flashing. Check results carefully after the first runs of those flows.
 
@@ -25,7 +27,7 @@ Tool flashing. Check results carefully after the first runs of those flows.
 
 | Requirement | Debian / Ubuntu / Mint |
 | --- | --- |
-| Python 3.11+ with Tk and venv | `sudo apt install python3 python3-venv python3-tk` |
+| Python 3.11+ with venv | `sudo apt install python3 python3-venv` (the window uses pywebview with Qt from pip; no Tk needed) |
 | ADB | `sudo apt install adb`, or Android SDK platform-tools (`~/Android/Sdk/platform-tools/adb` is found automatically) |
 | USB/serial access | udev rules in `linux/70-brax3.rules` (installed by the setup script) |
 | SP Flash Tool (optional) | The **Linux** v6 build, extracted as a whole folder; the Windows build does not run here |
@@ -48,7 +50,7 @@ The setup script asks before running anything with `sudo`. If you prefer to do i
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 sudo install -m 0644 linux/70-brax3.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
-.venv/bin/python repair_app.py
+.venv/bin/python repair_app.py   # or ./linux/brax-device-toolkit
 ```
 
 Replug the phone after installing the rules.

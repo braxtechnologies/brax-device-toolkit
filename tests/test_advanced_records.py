@@ -15,20 +15,6 @@ def snapshot():
 
 
 class AdvancedRecordTests(unittest.TestCase):
-    def test_backup_picker_remembers_saved_folder_and_handles_missing_folder(self):
-        from brax_snwriter.advanced_ui import backup_start_folder, remember_backup_folder
-        with tempfile.TemporaryDirectory() as tmp:
-            data=Path(tmp)
-            self.assertEqual(backup_start_folder(data),data)
-            first=data/'snapshots'/'first'
-            r.save_snapshot(snapshot(),first)
-            self.assertEqual(backup_start_folder(data),first)
-            chosen=data/'selected';chosen.mkdir()
-            remember_backup_folder(data,chosen)
-            self.assertEqual(backup_start_folder(data),chosen.resolve())
-            chosen.rmdir()
-            self.assertEqual(backup_start_folder(data),first)
-
     def test_snapshot_checksum_identity_and_display(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory=Path(tmp)/'backup';value=snapshot()
@@ -79,34 +65,3 @@ class AdvancedRecordTests(unittest.TestCase):
                 r.restore_reviewed(ap,modem,value['serial'],{'kind':'snapshot','current':value,'target':target},'imei',Path(tmp)/'restore')
         self.assertEqual(modem.write_imei_record.call_count,1)
 
-    def test_detection_without_phone_does_not_open_serial(self):
-        from brax_snwriter.advanced_ui import detect
-        with patch('serial.tools.list_ports.comports',return_value=[]), \
-             patch('brax_snwriter.advanced_ui.subprocess.check_output',return_value='List of devices attached\n'), \
-             patch('brax_snwriter.advanced_ui.open_serial') as serial:
-            with self.assertRaisesRegex(ValueError,'not visible'):detect('adb')
-            serial.assert_not_called()
-
-    def test_meta_and_adb_same_phone_are_one_device(self):
-        from types import SimpleNamespace
-        from brax_snwriter.advanced_ui import detect
-        serial='BRAXTEST00000001'
-        port=SimpleNamespace(vid=0x0e8d,pid=0x200e,device='COM13',location='1-2:x.1')
-        session=MagicMock();session.property.side_effect=[serial,r.BASEOS_FINGERPRINT]
-        with patch('serial.tools.list_ports.comports',return_value=[port]), \
-             patch('brax_snwriter.advanced_ui.open_serial'), \
-             patch('brax_snwriter.advanced_ui.MetaSession',return_value=session), \
-             patch('brax_snwriter.advanced_ui.subprocess.check_output',side_effect=[serial+' device\nemulator-5582 device',serial,r.BASEOS_FINGERPRINT,'meta']):
-            result=detect('adb')
-        self.assertEqual(result['mode'],'meta');self.assertEqual(result['port'],'COM13')
-
-    def test_meta_and_different_adb_phone_are_rejected(self):
-        from types import SimpleNamespace
-        from brax_snwriter.advanced_ui import detect
-        port=SimpleNamespace(vid=0x0e8d,pid=0x200e,device='COM13',location='1-2:x.1')
-        session=MagicMock();session.property.side_effect=['BRAXTEST00000001',r.BASEOS_FINGERPRINT]
-        with patch('serial.tools.list_ports.comports',return_value=[port]), \
-             patch('brax_snwriter.advanced_ui.open_serial'), \
-             patch('brax_snwriter.advanced_ui.MetaSession',return_value=session), \
-             patch('brax_snwriter.advanced_ui.subprocess.check_output',return_value='OTHERPHONE000001 device'):
-            with self.assertRaisesRegex(ValueError,'different phones'):detect('adb')

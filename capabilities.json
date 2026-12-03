@@ -1,45 +1,50 @@
 {
   "application": "Brax Device Toolkit",
-  "repair_profile": "BraX3, BaseOS build 58 / P18",
+  "version": "0.1.0-beta (M1)",
+  "supported_device": "BraX3",
+  "operating_systems": {
+    "iodeos": "detected; identity backup, restore, write and verify implemented, pending hardware verification",
+    "ubuntu-touch": "detected; identity backup, restore, write and verify (IMEI) available"
+  },
   "capabilities": [
     {
-      "name": "Serial number and IMEI repair",
-      "status": "supported-profile-only",
-      "details": "Backs up changed records, verifies readback and checks persistence after restart. Use identifiers assigned to the phone."
-    },
-    {
-      "name": "Bluetooth and Wi-Fi factory addresses",
-      "status": "supported-profile-only",
-      "details": "Optional assigned addresses with record backup, readback and restore. The effective radio address is not independently verified; Android privacy addresses may differ."
-    },
-    {
-      "name": "Record backup and restore",
+      "name": "Device and OS detection",
       "status": "available",
-      "details": "Serial and IMEI snapshots plus Bluetooth/Wi-Fi transaction backups. Not a full phone, calibration, photo or app backup."
+      "details": "Detects a BraX3 and whether it runs iodeOS or Ubuntu Touch. Any other OS or phone is shown as unsupported with the reason."
     },
     {
-      "name": "Connection and mode detection",
+      "name": "Identity backup, restore, write and verify (Ubuntu Touch, IMEI)",
       "status": "available",
-      "details": "Android ADB and META inspection, supported META entry and return to Android. Requires the appropriate USB drivers."
+      "details": "Backs up records before any write, verifies readback and checks persistence after restart. Use identifiers assigned to the phone."
     },
     {
-      "name": "OS package preparation",
-      "status": "available",
-      "details": "Catalog selection, checksum verification and package review. Checksums do not authenticate a publisher or establish phone compatibility."
+      "name": "Identity backup, restore, write and verify (iodeOS)",
+      "status": "pending-hardware-verification",
+      "details": "Implemented with the same safety checks; not yet verified on real hardware."
     },
     {
-      "name": "Powered-off phone diagnostics",
-      "status": "read-only",
-      "details": "Reads supported preloader/BROM chip information. A chip match does not identify an exact phone model."
+      "name": "Install OS",
+      "status": "not-in-this-build",
+      "details": "Planned for a later beta build."
     },
     {
-      "name": "OS installation and formatting",
-      "status": "disabled",
-      "details": "All Download Only, Firmware Upgrade, Format Only and Format + Download operations are blocked until exact device-to-release compatibility is verified."
+      "name": "PC Setup",
+      "status": "not-in-this-build",
+      "details": "Planned for a later beta build."
+    },
+    {
+      "name": "Rescue",
+      "status": "not-in-this-build",
+      "details": "Planned for a later beta build."
+    },
+    {
+      "name": "Logs bundle",
+      "status": "not-in-this-build",
+      "details": "Planned for a later beta build. Individual logs can be viewed in the Logs screen."
     }
   ],
   "limitations": [
-    "Other repair firmware profiles and phone models are not supported.",
+    "Only the BraX3 is supported; other phone models and unlisted OS builds are not.",
     "Automatic identifier allocation, device security provisioning and authentication bypass are not provided.",
     "Windows application builds are unsigned."
   ]

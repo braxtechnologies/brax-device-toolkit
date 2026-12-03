@@ -2,18 +2,13 @@
 from pathlib import Path
 import os
 import re
-import tkinter as tk
-from tkinter import ttk, filedialog
-import webbrowser
 from . import firmware_catalog as catalog
-from .platform_support import IS_WINDOWS, open_folder
+from .platform_support import IS_WINDOWS
 
 DOWNLOAD_PAGE = catalog.ROOT + 'flash-tool/'
 REQUIRED_FILES = ('flash.dll', 'Qt5Core.dll', 'Qt5Gui.dll', 'Qt5Widgets.dll', 'usb_settings.xml')
 LINUX_REQUIRED_FILES = ('libflash.1.0.0.so', 'lib/libQt5Core.so.5', 'lib/libQt5Gui.so.5',
                         'lib/libQt5Widgets.so.5', 'lib/libQt5SerialPort.so.5')
-HOST = 'Windows' if IS_WINDOWS else 'Linux'
-TOOL_NAME = 'SPFlashToolV6.exe' if IS_WINDOWS else 'SPFlashToolV6'
 
 
 def windows_packages(reader=catalog.fetch):
@@ -72,83 +67,3 @@ def check_linux_installation(value):
     if not os.access(path, os.X_OK):
         raise ValueError('SPFlashToolV6 is not executable. Run: chmod +x "'+str(path)+'"')
     return {'path': str(path), 'status': 'Required files found. The tool was not launched; device compatibility is checked separately.'}
-
-
-class FlashPrerequisite:
-    def __init__(self, app, parent, run):
-        self.app, self.run, self.packages = app, run, {}
-        saved = app.settings.get('sp_flash_tool', '')
-        default = saved if isinstance(saved, str) else ''
-        app.firmware_tool = tk.StringVar(value=default)
-        self.selected = tk.StringVar()
-        self.message = tk.StringVar(value=f'Check your tool folder or look for a {HOST} download. Nothing is installed or run automatically.')
-        box = ttk.Frame(parent, padding=20, style='Card.TFrame', relief='solid', borderwidth=1)
-        box.pack(fill='x', pady=(0, 16))
-        ttk.Label(box, text='Before installation · SP Flash Tool for '+HOST, style='Step.TLabel').pack(anchor='w')
-        label = ttk.Label(box, text=('This app uses SP Flash Tool to write the OS. Set it up once on this computer.\n1. Check the download page and download a Windows ZIP.\n2. In File Explorer, right-click the ZIP → Extract All. Keep the entire folder together.\n3. Choose SPFlashToolV6.exe from that folder and check its files below.\nUSB drivers are separate. Downloading the tool does not enable flashing or bypass phone compatibility checks.'
-              if IS_WINDOWS else
-              'This app uses SP Flash Tool to write the OS. Set it up once on this computer.\n1. Check the download page and download a Linux ZIP.\n2. Extract the entire ZIP (for example: unzip FILE.zip -d ~/Programs). Keep the folder together.\n3. Choose SPFlashToolV6 from that folder and check its files below.\nInstall the udev rules from LINUX.md so the phone ports are accessible. Downloading the tool does not enable flashing or bypass phone compatibility checks.'), style='Card.TLabel', wraplength=800)
-        label.pack(fill='x', pady=10)
-        box.bind('<Configure>', lambda event: label.configure(wraplength=max(300, event.width-48)))
-        app.action(box, f'Check for {HOST} tool download', self.check_catalog, advanced=True)
-        self.combo = ttk.Combobox(box, textvariable=self.selected, values=[], state='disabled')
-        self.combo.pack(fill='x', pady=6)
-        self.download_button = app.action(box, f'Download {HOST} tool & verify checksum', self.download, advanced=True)
-        app.action(box, 'Open downloaded tools folder', self.open_downloads, advanced=True)
-        app.action(box, 'Open tool download page', lambda: webbrowser.open(DOWNLOAD_PAGE), advanced=True)
-        ttk.Label(box, textvariable=app.firmware_tool, style='Card.TLabel', wraplength=800).pack(anchor='w', pady=6)
-        app.action(box, 'Choose existing SP Flash Tool', self.choose, advanced=True)
-        app.action(box, 'Check tool files', self.check, advanced=True)
-        ttk.Label(box, textvariable=self.message, style='Card.TLabel', wraplength=800).pack(anchor='w', pady=8)
-        app.firmware_tool.trace_add('write', lambda *_: self.message.set('Tool path changed. Check its files before installation.'))
-        self.refresh()
-
-    def refresh(self):
-        self.download_button.configure(state='normal' if self.packages and not self.app.busy else 'disabled')
-        self.combo.configure(state='readonly' if self.packages and not self.app.busy else 'disabled')
-
-    def check_catalog(self):
-        self.packages = {}; self.selected.set(''); self.refresh()
-        def done(rows):
-            self.packages = {row['name']: row for row in rows}
-            self.combo.configure(values=list(self.packages))
-            self.selected.set(next(iter(self.packages), ''))
-            self.message.set(f'Select the {HOST} package to download.' if rows else
-                f'No {HOST} v6 ZIP with a SHA256 file is published here yet. You can choose an existing {HOST} SP Flash Tool folder above.')
-            self.refresh()
-        self.run(f'Checking {HOST} prerequisite downloads', host_packages, done)
-
-    def download(self):
-        package = self.packages.get(self.selected.get())
-        if not package or self.app.busy:
-            return
-        def done(result):
-            extract = 'right-click the ZIP in File Explorer → Extract All' if IS_WINDOWS else 'extract the entire ZIP'
-            self.message.set('Checksum matches. Saved: '+result['path']+f'\nNext: {extract}, then choose {TOOL_NAME} above. The tool was not run.')
-        self.run(f'Downloading {HOST} SP Flash Tool', lambda: catalog.download(package,
-            self.app.data/'tools', progress=lambda n, total: self.app.firmware_progress.emit(
-                f'SP Flash Tool download: {100*n/total:.1f}%', 100*n/total)), done)
-
-    def choose(self):
-        path = filedialog.askopenfilename(parent=self.app.root, title=f'Choose extracted {HOST} SP Flash Tool',
-            initialdir=str(self.app.data/'tools'), filetypes=[('SP Flash Tool', TOOL_NAME)])
-        if path:
-            if path.endswith('/SPFlashToolV6.sh'):
-                path = path[:-3]
-            self.app.firmware_tool.set(path)
-            self.check()
-
-    def open_downloads(self):
-        folder = self.app.data/'tools'
-        folder.mkdir(parents=True, exist_ok=True)
-        try:
-            open_folder(folder)
-        except OSError as exc:
-            self.message.set(str(exc))
-
-    def check(self):
-        try:
-            result = check_installation(self.app.firmware_tool.get())
-            self.message.set(result['status'])
-        except (ValueError, OSError) as exc:
-            self.message.set(str(exc))

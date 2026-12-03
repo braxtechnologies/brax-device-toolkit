@@ -1,5 +1,6 @@
 """pywebview launcher for the Brax Device Toolkit UI."""
 import argparse
+import sys
 from pathlib import Path
 
 from brax_snwriter.app import mock, paths, services_factory
@@ -30,5 +31,5 @@ def main(argv):
 
     window.events.closed += lambda: services.monitor and hasattr(services.monitor, 'stop') \
         and services.monitor.stop()
-    webview.start(on_loaded, debug=args.debug)
+    webview.start(on_loaded, debug=args.debug, gui='qt' if sys.platform.startswith('linux') else None)
     return 0
