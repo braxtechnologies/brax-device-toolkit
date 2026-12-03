@@ -3,7 +3,7 @@ import os
 import platform
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
@@ -51,8 +51,7 @@ class Api:
         monitor, jobs = self._services.monitor, self._services.jobs
         devices = list(monitor.devices()) if monitor else []
         selected = monitor.selected() if monitor else None
-        device = next((d for d in devices if d.get('serial') == selected), None) \
-            or (devices[0] if devices else None)
+        device = asdict(selected) if selected else None
         return {
             'app': {'version': __version__, 'platform': platform.system() or sys.platform,
                     'theme': settings.load(self._root)['theme']},

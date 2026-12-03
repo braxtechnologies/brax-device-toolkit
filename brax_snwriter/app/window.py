@@ -23,5 +23,12 @@ def main(argv):
     window = webview.create_window('Brax Device Toolkit', url=str(INDEX), js_api=Api(services, bus, root),
                                    width=1280, height=800, min_size=(1024, 700))
     # evaluate_js blocks until the page has loaded, so attach from the GUI-loop worker.
-    webview.start(lambda: bus.attach(window), debug=args.debug)
+    def on_loaded():
+        bus.attach(window)
+        if services.monitor and hasattr(services.monitor, 'start'):
+            services.monitor.start()
+
+    window.events.closed += lambda: services.monitor and hasattr(services.monitor, 'stop') \
+        and services.monitor.stop()
+    webview.start(on_loaded, debug=args.debug)
     return 0

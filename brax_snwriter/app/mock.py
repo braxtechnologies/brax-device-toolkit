@@ -3,6 +3,7 @@ import time
 
 from brax_snwriter.app.api import ApiError, Services
 from brax_snwriter.app.bus import activity_event
+from brax_snwriter.app.devices import DeviceSnapshot
 from brax_snwriter.app.jobs import JobCancelled, JobRunner
 
 MOCK_DEVICE = {
@@ -38,7 +39,8 @@ class MockMonitor:
         return [dict(d) for d in self._devices]
 
     def selected(self):
-        return self._selected
+        chosen = next((d for d in self._devices if d['serial'] == self._selected), None)
+        return DeviceSnapshot(**chosen) if chosen else None
 
     def select(self, serial):
         if not any(d['serial'] == serial for d in self._devices):

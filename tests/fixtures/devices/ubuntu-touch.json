@@ -1,0 +1,28 @@
+{
+  "provisional": true,
+  "adb_devices": "List of devices attached\nBX3TEST000000001\tdevice usb:1-2 product:brax3 model:BraX3 device:brax3 transport_id:1\n\n",
+  "props": {
+    "ro.serialno": "BX3TEST000000001",
+    "ro.build.fingerprint": "alps/vext_k6835v1_64/k6835v1_64:13/TQ3A.230901.001/1107:userdebug/test-keys",
+    "ro.build.display.id": "TQ3A.230901.001",
+    "ro.product.model": "BraX3",
+    "ro.bootmode": "normal",
+    "ro.boot.flash.locked": "1",
+    "ro.boot.verifiedbootstate": "green"
+  },
+  "battery": 82,
+  "usb": {
+    "normal": {
+      "vid": "0e8d",
+      "pid": "201c",
+      "serial": "BX3TEST000000001"
+    },
+    "meta": {
+      "vid": "0e8d",
+      "pid": "200e",
+      "serial": "BX3TEST000000001"
+    }
+  },
+  "meta_fingerprint": "alps/vext_k6835v1_64/k6835v1_64:13/TQ3A.230901.001/1107:userdebug/test-keys",
+  "meta_interface": 0
+}
