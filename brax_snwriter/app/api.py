@@ -3,9 +3,9 @@ import os
 import platform
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from brax_snwriter import __version__
 from brax_snwriter.app import settings
@@ -31,6 +31,8 @@ class Services:
     jobs: Optional[Any] = None
     identity: Optional[Any] = None
     records: Optional[Any] = None
+    # kind -> (fn(JobContext, params) -> dict, mutating); later tasks register identity.* / records.*
+    registry: Dict[str, Tuple[Callable, bool]] = field(default_factory=dict)
 
 
 def _need(service, name):
@@ -71,10 +73,22 @@ class Api:
         _need(self._services.monitor, 'Device monitor').select(serial)
 
     def start_job(self, kind, params):
-        return _need(self._services.jobs, 'Jobs').start(kind, params or {})
+        from brax_snwriter.app.jobs import JobBusy  # jobs imports ApiError from this module
+        jobs = _need(self._services.jobs, 'Jobs')
+        if kind not in self._services.registry:
+            raise ApiError('unknown_job', f'Unknown job "{kind}"')
+        fn, mutating = self._services.registry[kind]
+        params = params or {}
+        try:
+            return jobs.start(kind, lambda ctx: fn(ctx, params), mutating=mutating)
+        except JobBusy as exc:
+            raise ApiError('busy', str(exc)) from exc
 
     def cancel_job(self, job_id):
         return bool(_need(self._services.jobs, 'Jobs').cancel(job_id))
+
+    def clear_recovery(self, note):
+        _need(self._services.jobs, 'Jobs').clear_recovery(note)
 
     def identity_review(self, values):
         return _need(self._services.identity, 'Identity').review(values)

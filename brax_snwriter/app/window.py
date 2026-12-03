@@ -19,7 +19,7 @@ def main(argv):
     root.mkdir(parents=True, exist_ok=True)
     import webview
     bus = EventBus()
-    services = mock.build_services(bus) if args.mock else services_factory.build_real(bus, root)
+    services = mock.build_services(bus, root) if args.mock else services_factory.build_real(bus, root)
     window = webview.create_window('Brax Device Toolkit', url=str(INDEX), js_api=Api(services, bus, root),
                                    width=1280, height=800, min_size=(1024, 700))
     # evaluate_js blocks until the page has loaded, so attach from the GUI-loop worker.

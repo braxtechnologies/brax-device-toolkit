@@ -1,10 +1,9 @@
 """Simulated services for --mock runs and tests. Matches the preview device in web/js/mock.js."""
-import threading
 import time
-import uuid
 
 from brax_snwriter.app.api import ApiError, Services
 from brax_snwriter.app.bus import activity_event
+from brax_snwriter.app.jobs import JobCancelled, JobRunner
 
 MOCK_DEVICE = {
     'serial': 'BX3TEST000000001',
@@ -48,60 +47,18 @@ class MockMonitor:
         self._bus.emit({'type': 'devices', 'devices': self.devices(), 'selected': serial})
 
 
-class MockJobs:
-    def __init__(self, bus):
-        self._bus = bus
-        self._job = None
-        self._cancelled = set()
-        self._lock = threading.Lock()
-
-    def current(self):
-        with self._lock:
-            return dict(self._job) if self._job else None
-
-    def recovery(self):
-        return None
-
-    def start(self, kind, params):
-        if kind not in JOB_KINDS:
-            raise ApiError('unknown_job', f'Unknown job "{kind}"')
-        with self._lock:
-            if self._job and self._job['state'] == 'running':
-                raise ApiError('busy', 'Another job is already running')
-            job_id = uuid.uuid4().hex[:12]
-            self._job = {'id': job_id, 'kind': kind, 'state': 'running', 'progress': 0.0}
-        self._publish()
-        threading.Thread(target=self._run, args=(job_id, kind), daemon=True).start()
-        return job_id
-
-    def cancel(self, job_id):
-        with self._lock:
-            if not self._job or self._job['id'] != job_id or self._job['state'] != 'running':
-                return False
-            self._cancelled.add(job_id)
-        return True
-
-    def _publish(self):
-        self._bus.emit({'type': 'job', **self.current()})
-
-    def _run(self, job_id, kind):
-        self._bus.emit(activity_event(f'Started {kind}'))
+def _fake_job(step_seconds):
+    def run(ctx, params):
         for step in range(1, 5):
-            time.sleep(STEP_SECONDS)
-            if job_id in self._cancelled:
-                self._finish('cancelled', f'Cancelled {kind}', 'warn')
-                return
-            with self._lock:
-                self._job['progress'] = step / 4
-            self._publish()
-        self._finish('done', f'Finished {kind}', 'ok')
-
-    def _finish(self, state, msg, level):
-        with self._lock:
-            self._job['state'] = state
-        self._publish()
-        self._bus.emit(activity_event(msg, level))
+            ctx.step(f'Step {step} of 4')
+            time.sleep(step_seconds)
+            if ctx.cancelled:
+                raise JobCancelled()
+            ctx.progress(step, 4)
+        return {}
+    return run
 
 
-def build_services(bus):
-    return Services(monitor=MockMonitor(bus), jobs=MockJobs(bus))
+def build_services(bus, data_root, step_seconds=STEP_SECONDS):
+    registry = {kind: (_fake_job(step_seconds), kind != 'read_info') for kind in JOB_KINDS}
+    return Services(monitor=MockMonitor(bus), jobs=JobRunner(bus, data_root), registry=registry)

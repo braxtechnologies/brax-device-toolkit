@@ -21,7 +21,7 @@ class AppApiTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.bus = EventBus()
-        self.api = Api(mock.build_services(self.bus), self.bus, self.root)
+        self.api = Api(mock.build_services(self.bus, self.root, step_seconds=0.01), self.bus, self.root)
 
     def test_emit_buffers_until_attached(self):
         bus = EventBus()
@@ -75,8 +75,6 @@ class AppApiTests(unittest.TestCase):
         window = FakeWindow()
         self.bus.attach(window)
         import time
-        mock.STEP_SECONDS = 0.01
-        self.addCleanup(setattr, mock, 'STEP_SECONDS', 0.3)
         job_id = self.api.start_job('read_info', {})
         for _ in range(200):
             if self.api.get_state()['job']['state'] != 'running':
@@ -85,6 +83,33 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(self.api.get_state()['job']['id'], job_id)
         self.assertEqual(self.api.get_state()['job']['state'], 'done')
 
+    def test_second_job_maps_to_busy(self):
+        self.api.start_job('read_info', {})
+        with self.assertRaises(ApiError) as ctx:
+            self.api.start_job('read_info', {})
+        self.assertEqual(ctx.exception.code, 'busy')
+
+    def test_cancelled_mutating_mock_job_requires_recovery_then_clears(self):
+        import time
+        job_id = self.api.start_job('flash', {})
+        self.api.cancel_job(job_id)
+        for _ in range(200):
+            if self.api.get_state()['job']['state'] != 'running':
+                break
+            time.sleep(0.01)
+        self.assertEqual(self.api.get_state()['job']['state'], 'cancelled')
+        self.assertIsNotNone(self.api.get_state()['recovery'])
+        with self.assertRaises(ApiError) as ctx:
+            self.api.start_job('flash', {})
+        self.assertEqual(ctx.exception.code, 'recovery_required')
+        self.api.clear_recovery('verified by hand')
+        self.assertIsNone(self.api.get_state()['recovery'])
+
+    def test_clear_recovery_without_jobs(self):
+        with self.assertRaises(ApiError) as ctx:
+            Api(Services(), self.bus, self.root).clear_recovery('x')
+        self.assertEqual(ctx.exception.code, 'not_available')
+
     def test_api_error_serialises_with_code_prefix(self):
         # pywebview sends str(exception) as the JS error message; bridge.js parses this form.
         self.assertEqual(str(ApiError('invalid_theme', 'Unknown theme "blue"')),
@@ -92,7 +117,7 @@ class AppApiTests(unittest.TestCase):
 
     def test_public_surface(self):
         public = {n for n in dir(self.api) if not n.startswith('_')}
-        self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job',
+        self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job', 'clear_recovery',
                                   'identity_review', 'records_list', 'records_restore_plan',
                                   'open_folder', 'activity'})
 
