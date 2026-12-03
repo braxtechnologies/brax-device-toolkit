@@ -13,6 +13,8 @@ the values it wants written.
 import json
 from pathlib import Path
 
+from serial.tools.list_ports import comports
+
 from brax_snwriter import mac_records, profiles
 from brax_snwriter.app.jobs import JobCancelled
 from brax_snwriter.app.paths import new_record_path
@@ -37,6 +39,11 @@ PREPARE_STEPS = ('Enter service mode', 'Read identity')
 WRITE_STEPS = ('Check phone', 'Write & read back')
 VERIFY_STEPS = ('Leave service mode', 'Enter service mode', 'Read back', 'Back to normal')
 LEAVE_STEPS = ('Back to normal',)
+
+
+def meta_port_present(port):
+    """Whether a MediaTek serial port with this name is still enumerated (no port is opened)."""
+    return any(p.device == port and p.vid == 0x0e8d for p in comports())
 
 
 def offered_fields(profile):
@@ -185,6 +192,10 @@ class IdentityService:
             raise ValueError('Values were written in this session and are not verified yet. '
                              'Run Restart & verify first.')
         previous = self._prepared if self._prepared and self._prepared['in_meta'] else None
+        if previous and not self._port_present(previous['port']):
+            ctx.log({'msg': f'The service port {previous["port"]} is gone; entering service mode again',
+                     'level': 'warn'})
+            previous = None
         if previous:
             device = previous['device']
         support = identity_support(device)
@@ -226,14 +237,34 @@ class IdentityService:
             raise ValueError('The phone is not in service mode in this session.')
         profile = profiles.by_name(prepared['profile'])
         ctx.step(LEAVE_STEPS[0])
-        normal = self._leave_meta(ctx, prepared['port'], prepared['device'], profile)
-        prepared['in_meta'] = False
-        if not self._written:
-            self._prepared = None
+        try:
+            normal = self._leave_meta(ctx, prepared['port'], prepared['device'], profile)
+        except Exception:
+            # The restart may have been sent even though normal mode was not confirmed: once the
+            # service port is gone, the session no longer has the phone in service mode.
+            if not self._port_present(prepared['port']):
+                self._left(prepared)
+            raise
+        self._left(prepared)
         return {'left': True, 'normal_confirmed': normal['normal_confirmed'],
                 'written_unverified': bool(self._written)}
 
+    def _left(self, prepared):
+        prepared['in_meta'] = False
+        if not self._written:
+            self._prepared = None
+
+    def discard(self):
+        """Forget a session that has no unverified write, without touching the phone."""
+        if self._written:
+            raise ValueError('Values were written in this session and are not verified yet. '
+                             'Run Restart & verify first.')
+        self._prepared = None
+
     # Phone access of prepare and leave; the mock replaces these.
+
+    def _port_present(self, port):
+        return meta_port_present(port)
 
     def _enter_meta(self, ctx, device, profile):
         return enter_meta(ctx, device, profile, self._adb_path())

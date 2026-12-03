@@ -106,6 +106,17 @@ class Api:
             raise ApiError('not_prepared', 'Prepare the phone first')
         return identity.review(values, prepared)
 
+    def identity_discard(self):
+        """Forgets the identity session (no phone access); refused while a write is unverified."""
+        identity, jobs = _need(self._services.identity, 'Identity'), self._services.jobs
+        job = jobs.current() if jobs else None
+        if job and job['state'] == 'running':
+            raise ApiError('busy', 'Wait until the running operation has finished')
+        try:
+            identity.discard()
+        except ValueError as exc:
+            raise ApiError('discard_refused', str(exc)) from exc
+
     def records_list(self):
         return _need(self._services.records, 'Records').list()
 

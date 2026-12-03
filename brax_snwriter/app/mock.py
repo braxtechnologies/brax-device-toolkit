@@ -195,7 +195,14 @@ class MockIdentity(IdentityService):
             ctx.log({'msg': 'Restart the phone now (simulated)', 'level': 'warn'})
         self._pause(ctx)
         self._in_meta.add(device['serial'])
-        return {'port': '/dev/ttyACM0', 'usb_location': device.get('usb_location')}
+        return {'port': self._port_of(device['serial']), 'usb_location': device.get('usb_location')}
+
+    @staticmethod
+    def _port_of(serial):
+        return f'/dev/ttyACM{serial[-1]}'
+
+    def _port_present(self, port):
+        return any(self._port_of(serial) == port for serial in self._in_meta)
 
     def _leave_meta(self, ctx, port, device, profile):
         self._pause(ctx)

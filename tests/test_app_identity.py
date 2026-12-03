@@ -92,6 +92,7 @@ class EngineFakes:
         self.reads = list(reads)
         self.fingerprint, self.phone_serial = fingerprint, phone_serial
         self.calls, self.writes = [], []
+        self.port_present = True
         mac = mock.Mock()
         mac.capture.side_effect = lambda session, serial: self.calls.append('mac.capture') or {'records': {}}
         mac.addresses.return_value = {'bluetooth': BT, 'wifi': WIFI}
@@ -109,6 +110,8 @@ class EngineFakes:
             'probe_identity': mock.patch.object(identity_module, 'probe_identity', side_effect=self._probe),
             'change_serial': mock.patch.object(identity_module, 'change_serial', side_effect=self._change_serial),
             'mac_records': mock.patch.object(identity_module, 'mac_records', mac),
+            'meta_port_present': mock.patch.object(identity_module, 'meta_port_present',
+                                                   side_effect=lambda port: self.port_present),
         }
         self.mocks = {}
         for name, patcher in patches.items():
@@ -447,6 +450,48 @@ class SessionTests(IdentityTestBase):
         result = self.service.verify(FakeCtx(), self.service.session(), reviewed)
         self.assertTrue(result['reboot_persistence_verified'])
         self.assertEqual(self.fakes.calls.count('leave_meta'), 2)  # the leave job, then after the readback
+
+
+    def test_vanished_port_allows_a_fresh_prepare(self):
+        self.prepare(reads=[imei_records(None, IMEI2), imei_records()])
+        self.fakes.port_present = False  # unplugged or re-enumerated while in service mode
+        again = self.service.prepare(FakeCtx(), ut_device())
+        self.assertEqual(self.fakes.calls.count('enter_meta'), 2)
+        self.assertTrue(again['in_meta'])
+
+    def test_leave_failing_after_the_restart_was_sent_ends_reuse(self):
+        self.prepare(reads=[imei_records(None, IMEI2), imei_records()])
+
+        def restart_sent_then_timeout(*args, **kwargs):
+            self.fakes.port_present = False
+            raise TimeoutError('Normal boot not verified within timeout')
+        self.fakes.mocks['leave_meta'].side_effect = restart_sent_then_timeout
+        with self.assertRaises(TimeoutError):
+            self.service.leave(FakeCtx())
+        self.assertIsNone(self.service.prepared())
+        self.service.prepare(FakeCtx(), ut_device())
+        self.assertEqual(self.fakes.calls.count('enter_meta'), 2)
+
+    def test_leave_failing_before_the_restart_keeps_the_phone_in_service_mode(self):
+        self.prepare()
+        self.fakes.mocks['leave_meta'].side_effect = RuntimeError('Partial reboot command')
+        with self.assertRaises(RuntimeError):
+            self.service.leave(FakeCtx())
+        self.assertTrue(self.service.prepared()['in_meta'])
+
+    def test_discard_forgets_a_session_without_a_write(self):
+        self.prepare()
+        self.service.discard()
+        self.assertIsNone(self.service.prepared())
+        self.fakes.mocks['leave_meta'].assert_not_called()
+
+    def test_discard_refused_while_a_write_is_unverified(self):
+        self.save_backup()
+        prepared = self.prepare()
+        self.service.write(FakeCtx(), prepared, self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared), False)
+        with self.assertRaisesRegex(ValueError, 'Restart & verify first'):
+            self.service.discard()
+        self.assertIsNotNone(self.service.prepared())
 
 
 class JobKindTests(IdentityTestBase):

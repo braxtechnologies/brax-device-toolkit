@@ -210,6 +210,23 @@ class AppApiTests(unittest.TestCase):
             identity._in_meta.add('BX3TEST000000002')
             identity._enter_meta(None, {'serial': 'BX3TEST000000002'}, None)
 
+    def test_identity_discard(self):
+        self.api.select_device('BX3TEST000000002')
+        self.api.start_job('identity.prepare', {})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        identity = self.api._services.identity
+        identity._in_meta.clear()  # the phone vanished from service mode
+        self.api.identity_discard()
+        self.assertIsNone(self.api.identity_status()['prepared'])
+        self.api.start_job('identity.prepare', {})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        values = {'imei1': '490154203237518', 'imei2': '356938035643809'}
+        self.api.start_job('identity.write', {'values': values, 'confirm': 'WRITE'})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        with self.assertRaises(ApiError) as ctx:
+            self.api.identity_discard()
+        self.assertEqual(ctx.exception.code, 'discard_refused')
+
     def test_mock_restore_refusal_leaves_no_recovery_lock(self):
         self.api.select_device('BX3TEST000000002')
         other = next(r['id'] for r in self.api.records_list() if r['serial'] != 'BX3TEST000000002')
@@ -222,8 +239,8 @@ class AppApiTests(unittest.TestCase):
     def test_public_surface(self):
         public = {n for n in dir(self.api) if not n.startswith('_')}
         self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job', 'clear_recovery',
-                                  'identity_status', 'identity_review', 'records_list', 'records_restore_plan',
-                                  'records_support', 'open_folder', 'activity'})
+                                  'identity_status', 'identity_review', 'identity_discard', 'records_list',
+                                  'records_restore_plan', 'records_support', 'open_folder', 'activity'})
 
 
 if __name__ == '__main__':

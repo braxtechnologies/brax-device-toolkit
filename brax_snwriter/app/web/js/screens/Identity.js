@@ -151,7 +151,7 @@ function fieldState(field, review, backup) {
   return { cls: 'good', tone: 'c-ok', msg: 'Valid' };
 }
 
-function ValuesView({ prepared, values, review, busy, onChange, onReview, onReadAgain, onLeave }) {
+function ValuesView({ prepared, values, review, busy, onChange, onReview, onReadAgain, onLeave, onDiscard }) {
   const backup = prepared.backup;
   const backupValues = (backup && backup.values) || {};
   const differs = review ? review.differs_from_backup : [];
@@ -202,12 +202,16 @@ function ValuesView({ prepared, values, review, busy, onChange, onReview, onRead
           <div class="row"><span class="dot ok"></span><span class="grow">Its firmware profile allows changes to: ${families(prepared.fields)}</span></div>
           <div class="row"><span class="dot ok"></span><span class="grow">The phone's current records are saved before anything is written</span></div>
         </div>
-        <div class="row">
-          <button type="button" class=${`btn ghost ${busy ? 'off' : ''}`} disabled=${busy} onClick=${onReadAgain}>Read again</button>
-          <button type="button" class=${`btn ghost ${busy ? 'off' : ''}`} disabled=${busy} onClick=${onLeave}>Leave service mode</button>
-          <span class="sp"></span>
+        <div class="row"><span class="sp"></span>
           <button type="button" class=${`btn primary ${ready ? '' : 'off'}`} disabled=${!ready} onClick=${onReview}>Review →</button>
         </div>
+        <div class="row wrap" style="gap: 6px">
+          <button type="button" class=${`btn ghost s ${busy ? 'off' : ''}`} disabled=${busy} onClick=${onReadAgain}>Read again</button>
+          <button type="button" class=${`btn ghost s ${busy ? 'off' : ''}`} disabled=${busy} onClick=${onLeave}>Leave service mode</button>
+          <button type="button" class=${`btn ghost s ${busy ? 'off' : ''}`} disabled=${busy} onClick=${onDiscard}
+            title="Forget this session without touching the phone. If it is still in service mode, hold the power button to restart it.">Forget session</button>
+        </div>
+        <span class="xs t4">Forget session drops this session without touching the phone. If the phone is still in service mode, hold the power button to restart it.</span>
       </div>
     </div>`;
 }
@@ -320,6 +324,7 @@ export function Identity() {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState(null);
   const [dismissed, setDismissed] = useState(null);
+  const [reloads, setReloads] = useState(0);
   const job = s.job && JOB_STEPS[s.job.kind] ? s.job : null;
   const busy = !!(s.job && s.job.state === 'running');
   const serial = s.device ? s.device.serial : null;
@@ -329,7 +334,7 @@ export function Identity() {
 
   useEffect(() => {
     bridge.call('identity_status').then(setStatus).catch((e) => setError(errorText(e)));
-  }, [serial, s.device && s.device.supported, job && job.state]);
+  }, [serial, s.device && s.device.supported, job && job.state, reloads]);
 
   useEffect(() => {
     if (!prepared) return;
@@ -373,6 +378,10 @@ export function Identity() {
   const showJob = job && dismissed !== job.id
     && (job.state !== 'done' || job.kind === 'identity.leave' || (job.result && job.result.cancelled));
   const leave = () => start('identity.leave', {});
+  const discard = () => {
+    setError(null);
+    bridge.call('identity_discard').then(() => setReloads((n) => n + 1)).catch((e) => setError(errorText(e)));
+  };
 
   return html`
     <div class="col tight">
@@ -389,7 +398,8 @@ export function Identity() {
       <${PrepareView} status=${status} busy=${busy} recovery=${s.recovery} onPrepare=${() => start('identity.prepare', {})} />` : null}
     ${!verified && prepared && !written && stage === 'values' ? html`
       <${ValuesView} prepared=${prepared} values=${values} review=${review} busy=${busy} onChange=${change}
-        onReview=${() => setStage('review')} onReadAgain=${() => start('identity.prepare', {})} onLeave=${leave} />` : null}
+        onReview=${() => setStage('review')} onReadAgain=${() => start('identity.prepare', {})} onLeave=${leave}
+        onDiscard=${discard} />` : null}
     ${!verified && prepared && !written && stage === 'review' && review ? html`
       <${ReviewView} prepared=${prepared} review=${review} legal=${legal} busy=${busy} recovery=${s.recovery}
         onToggleLegal=${() => setLegal(!legal)} onBack=${() => setStage('values')} onWrite=${() => setConfirming(true)} />` : null}
