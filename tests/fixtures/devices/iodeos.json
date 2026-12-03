@@ -1,28 +1,30 @@
 {
-  "provisional": true,
-  "adb_devices": "List of devices attached\nBX3TEST000000001\tdevice usb:1-2 product:brax3 model:BraX3 device:brax3 transport_id:1\n\n",
+  "provisional": false,
+  "adb_devices": "List of devices attached\nBraX320250600001\tdevice usb:1-2 product:brax3 model:BraX3 device:brax3 transport_id:1\n\n",
   "props": {
-    "ro.serialno": "BX3TEST000000001",
-    "ro.build.fingerprint": "BraX/lineage_brax3/brax3:16/BP4A.251205.006/129:user/release-keys",
-    "ro.build.display.id": "iode-7.10-20261127-brax3",
     "ro.product.model": "BraX3",
     "ro.bootmode": "normal",
     "ro.boot.flash.locked": "1",
-    "ro.boot.verifiedbootstate": "green"
+    "ro.boot.verifiedbootstate": "green",
+    "ro.serialno": "BraX320250600001",
+    "ro.build.fingerprint": "BraX/lineage_brax3/brax3:16/BP4A.251205.006/130:user/release-keys",
+    "ro.build.display.id": "BP4A.251205.006 release-keys",
+    "ro.lineage.version": "7.10-20261127-brax3"
   },
-  "battery": 82,
+  "battery": 85,
   "usb": {
     "normal": {
       "vid": "0e8d",
       "pid": "201c",
-      "serial": "BX3TEST000000001"
+      "serial": "BraX320250600001"
     },
     "meta": {
       "vid": "0e8d",
       "pid": "200e",
-      "serial": "BX3TEST000000001"
+      "serial": "BraX320250600001"
     }
   },
-  "meta_fingerprint": "BraX/lineage_brax3/brax3:16/BP4A.251205.006/129:user/release-keys",
-  "meta_interface": 1
+  "meta_fingerprint": "BraX/lineage_brax3/brax3:16/BP4A.251205.006/130:user/release-keys",
+  "meta_interface": 1,
+  "meta_verified": false
 }

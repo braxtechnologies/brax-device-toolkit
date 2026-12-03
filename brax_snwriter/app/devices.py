@@ -18,12 +18,14 @@ from brax_snwriter.app.bus import activity_event
 from brax_snwriter.discovery import adb_states
 
 VENDOR = 0x0e8d
-PID_ANDROID, PID_META, PID_BROM, PID_PRELOADER = 0x201c, 0x200e, 0x0003, 0x2000
+PID_ANDROID, PID_ANDROID_UT, PID_META, PID_BROM, PID_PRELOADER = 0x201c, 0x201d, 0x200e, 0x0003, 0x2000
 CHIP = 'MT6835'
 ADB_TIMEOUT = 10
 _IODE_FINGERPRINT = re.compile(r'BraX/lineage_brax3/brax3:\d+/[^/:]+/[^/:]+:user/release-keys')
 _IODE_DISPLAY = re.compile(r'iode[-_ ]?v?(\d+(?:\.\d+)*)', re.I)
+_LINEAGE_VERSION = re.compile(r'\d+(?:\.\d+)*')
 _PROP_LINE = re.compile(r'^\[([^\]]+)\]: \[(.*)\]$')
+_NOT_IDENTIFIED_PORT = 'The OS is identified when an operation connects to the phone.'
 _UNIDENTIFIED = ('The OS is not identified without USB debugging. '
                  'Ubuntu Touch is identified when the phone enters Service mode.')
 
@@ -55,9 +57,13 @@ def classify(props):
         return 'baseos', profiles.BASEOS.label, False, 'BaseOS is not supported in this beta'
     if profiles.UBUNTU_TOUCH.matches(fingerprint):
         return 'ubuntu-touch', 'Ubuntu Touch', True, None
-    version = _IODE_DISPLAY.search(display)
-    if _IODE_FINGERPRINT.fullmatch(fingerprint) or version:
-        return 'iodeos', 'iodéOS ' + version.group(1) if version else 'iodéOS', True, None
+    version = _LINEAGE_VERSION.match(props.get('ro.lineage.version') or '')
+    version = version.group(0) if version else None
+    if not version:
+        match = _IODE_DISPLAY.search(display)
+        version = match.group(1) if match else None
+    if _IODE_FINGERPRINT.fullmatch(fingerprint) or 'iode' in display.lower():
+        return 'iodeos', f'iodéOS {version}' if version else 'iodéOS', True, None
     return 'unknown', '', False, 'This OS build is not recognised'
 
 
@@ -181,8 +187,10 @@ class DeviceMonitor:
         for device in self._adb_devices():
             found.append(device)
             seen.add(device.serial)
+        locations = {d.usb_location for d in found if d.usb_location}
         found.extend(self._port_devices())
-        found.extend(d for d in self._usb_devices() if d.serial not in seen)
+        found.extend(d for d in self._usb_devices()
+                     if d.serial not in seen and d.usb_location not in locations)
         return found
 
     def _adb(self, adb, *args):
@@ -203,12 +211,14 @@ class DeviceMonitor:
         return [self._adb_device(adb, serial, state) for serial, state in states.items()]
 
     def _adb_device(self, adb, serial, state):
-        snap = DeviceSnapshot(serial=serial, mode='unresponsive', supported=True,
-                              usb_location=self._location(serial))
+        snap = DeviceSnapshot(serial=serial, mode='unresponsive', usb_location=self._location(serial),
+                              unsupported_reason='The phone is not responding. Unplug it and plug it in again.')
         if state == 'unauthorized':
             snap.mode = 'unauthorized'
+            snap.unsupported_reason = 'The phone has not allowed USB debugging for this PC yet.'
         elif state in ('recovery', 'sideload'):
             snap.mode = 'recovery'
+            snap.unsupported_reason = 'The phone is in recovery mode. Boot Android to see its OS.'
         elif state == 'device':
             try:
                 props = _parse_props(self._adb(adb, '-s', serial, 'shell', 'getprop'))
@@ -249,7 +259,8 @@ class DeviceMonitor:
         for port in ports:
             if getattr(port, 'vid', None) != VENDOR:
                 continue
-            base = dict(port=port.device, usb_location=getattr(port, 'location', None), supported=True)
+            base = dict(port=port.device, usb_location=getattr(port, 'location', None),
+                        unsupported_reason=_NOT_IDENTIFIED_PORT)
             if port.pid == PID_META:
                 found.append(DeviceSnapshot(serial=getattr(port, 'serial_number', None) or None,
                                             mode='meta', mode_detail='META', **base))
@@ -272,7 +283,7 @@ class DeviceMonitor:
                        for n in ('idVendor', 'idProduct')]
             except OSError:
                 continue
-            if ids == [f'{VENDOR:04x}', f'{PID_ANDROID:04x}']:
+            if ids[0] == f'{VENDOR:04x}' and ids[1] in (f'{PID_ANDROID:04x}', f'{PID_ANDROID_UT:04x}'):
                 try:
                     serial = (entry / 'serial').read_text(encoding='ascii', errors='replace').strip() or None
                 except OSError:

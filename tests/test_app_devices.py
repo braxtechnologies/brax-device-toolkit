@@ -80,8 +80,9 @@ class MonitorTests(unittest.TestCase):
         (snap,) = mon.snapshot()
         self.assertEqual((snap.mode, snap.mode_detail, snap.serial), ('normal', 'ADB', serial))
         self.assertEqual((snap.battery, snap.bootloader, snap.os_family, snap.supported),
-                         (82, 'locked', 'iodeos', True))
+                         (85, 'locked', 'iodeos', True))
         self.assertEqual((snap.model, snap.usb_location), ('BraX3', '1-2'))
+        self.assertEqual(snap.os_label, 'iodéOS 7.10')
         self.assertEqual(bus.events[-1]['type'], 'devices')
         self.assertEqual(bus.events[-1]['selected'], serial)
 
@@ -101,7 +102,8 @@ class MonitorTests(unittest.TestCase):
     def test_meta_port(self):
         mon, _ = monitor(ports=lambda: [port(0x200e)])
         (snap,) = mon.snapshot()
-        self.assertEqual((snap.mode, snap.mode_detail), ('meta', 'META'))
+        self.assertEqual((snap.mode, snap.mode_detail, snap.supported), ('meta', 'META', False))
+        self.assertTrue(snap.unsupported_reason)
 
     def test_snapshot_none_when_no_ports_or_adb(self):
         mon, bus = monitor(adb=None)
@@ -136,12 +138,14 @@ class MonitorTests(unittest.TestCase):
     def test_unauthorized_state(self):
         mon, _ = monitor(fake_runner('List of devices attached\nAAA\tunauthorized\n'))
         (snap,) = mon.snapshot()
-        self.assertEqual((snap.mode, snap.serial), ('unauthorized', 'AAA'))
+        self.assertEqual((snap.mode, snap.serial, snap.supported), ('unauthorized', 'AAA', False))
+        self.assertTrue(snap.unsupported_reason)
 
     def test_adb_failure_is_unresponsive(self):
         mon, _ = monitor(fake_runner('List of devices attached\nAAA\tdevice\n', fail=('AAA',)))
         (snap,) = mon.snapshot()
-        self.assertEqual(snap.mode, 'unresponsive')
+        self.assertEqual((snap.mode, snap.supported), ('unresponsive', False))
+        self.assertTrue(snap.unsupported_reason)
 
     def test_usb_only_phone_is_unidentified(self):
         root = Path(tempfile.mkdtemp())
@@ -166,3 +170,47 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(set(asdict(DeviceSnapshot())), {
             'serial', 'mode', 'mode_detail', 'model', 'os_family', 'os_label', 'fingerprint', 'profile',
             'supported', 'unsupported_reason', 'bootloader', 'battery', 'usb_location', 'port', 'chip'})
+
+
+class DedupeAndApiTests(unittest.TestCase):
+    def _sysfs(self, name, pid, serial=None):
+        root = Path(tempfile.mkdtemp())
+        dev = root / name
+        dev.mkdir()
+        (dev / 'idVendor').write_text('0e8d')
+        (dev / 'idProduct').write_text(pid)
+        if serial:
+            (dev / 'serial').write_text(serial)
+        return root
+
+    def test_sysfs_entry_with_same_location_is_not_duplicated(self):
+        serial = IODE['props']['ro.serialno']
+        root = self._sysfs('1-2', '201c')  # no serial file, same location as the ADB phone
+        mon, _ = monitor(fake_runner(IODE['adb_devices'], {serial: IODE['props']}), root=str(root))
+        self.assertEqual(len(mon.snapshot()), 1)
+
+    def test_ut_usb_function_201d_listed(self):
+        mon, _ = monitor(root=str(self._sysfs('1-3', '201d', 'UT1')), adb=None)
+        (snap,) = mon.snapshot()
+        self.assertEqual(snap.serial, 'UT1')
+
+    def test_ut_fixture_with_adb(self):
+        serial = UT['props']['ro.serialno']
+        mon, _ = monitor(fake_runner(UT['adb_devices'], {serial: UT['props']}, battery=''))
+        (snap,) = mon.snapshot()
+        self.assertEqual((snap.os_family, snap.supported, snap.battery), ('ubuntu-touch', True, None))
+
+    def test_api_state_and_select_with_real_monitor(self):
+        from brax_snwriter.app.api import Api, Services
+        listing = 'List of devices attached\nAAA\tdevice\nBBB\tdevice\n'
+        props = {s: {**IODE['props'], 'ro.serialno': s} for s in ('AAA', 'BBB')}
+        mon, bus = monitor(fake_runner(listing, props))
+        mon.snapshot()
+        api = Api(Services(monitor=mon), bus, tempfile.mkdtemp())
+        self.assertEqual(api.get_state()['device'], asdict(mon.selected()))
+        self.assertEqual(len(api.get_state()['devices']), 2)
+        api.select_device('BBB')
+        self.assertEqual(api.get_state()['device']['serial'], 'BBB')
+        with self.assertRaises(ApiError) as ctx:
+            api.select_device('ZZZ')
+        self.assertEqual(ctx.exception.code, 'unknown_device')
