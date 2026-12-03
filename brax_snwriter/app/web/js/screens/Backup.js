@@ -198,7 +198,8 @@ function Restore({ records, device, support, recovery, busy, recordId, setRecord
           onCancel=${() => setConfirming(false)}
           onConfirm=${() => {
             setConfirming(false);
-            onStart({ record_id: recordId, include_identity: includeIdentity, legal_ack: legal, serial: device && device.serial });
+            onStart({ record_id: recordId, include_identity: includeIdentity, legal_ack: legal, serial: device && device.serial,
+              confirm: 'RESTORE' });
           }}>
           <span class="sm">The phone restarts into service mode${support.restart_needed ? ' (you restart it when asked)' : ''}, the IMEIs are written and read back, then the phone restarts again and they are checked once more.</span>
         <//>` : null}

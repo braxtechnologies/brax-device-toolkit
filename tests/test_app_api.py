@@ -141,7 +141,12 @@ class AppApiTests(unittest.TestCase):
         other = next(r['id'] for r in listed if r['serial'] != 'BX3TEST000000002')
         plan = self.api.records_restore_plan(other, True)
         self.assertTrue(plan['needs_legal_ack'])
-        self.api.start_job('records.restore', {'record_id': other, 'include_identity': True, 'legal_ack': True})
+        params = {'record_id': other, 'include_identity': True, 'legal_ack': True}
+        self.api.start_job('records.restore', params)
+        refused = self.wait_job()
+        self.assertEqual((refused['state'], refused['nothing_written']), ('failed', True))
+        self.assertIn('RESTORE', refused['error'])
+        self.api.start_job('records.restore', dict(params, confirm='RESTORE'))
         self.assertEqual(self.wait_job()['state'], 'done')
         self.assertIsNone(self.api.get_state()['recovery'])
 

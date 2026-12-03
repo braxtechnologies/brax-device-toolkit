@@ -23,6 +23,7 @@ from brax_snwriter.serial_record import _save_exclusive
 from brax_snwriter.session import open_serial
 
 IMPLEMENTED = frozenset({'imei'})
+CONFIRM_WORD = 'RESTORE'
 BLANK_IMEI_RECORD = b'\xff' * 10
 _STAMP = '%Y%m%dT%H%M%SZ'
 BACKUP_STEPS = ('Enter service mode', 'Read identity', 'Save backup', 'Back to normal')
@@ -272,12 +273,18 @@ class RecordsService:
                 'message': 'IMEIs restored and verified after a restart.'}
 
 
+def check_confirmed(params):
+    """Refuses a restore the user did not confirm by typing the confirmation word."""
+    if params.get('confirm') != CONFIRM_WORD:
+        raise nothing_written(f'The restore was not confirmed by typing {CONFIRM_WORD}')
+
+
 def job_kinds(service, monitor):
     """Registry entries for records.backup (read-only) and records.restore (mutating).
 
-    Restore params: record_id, include_identity, legal_ack and optionally serial (the reviewed
-    phone). The plan is computed again inside the job from the backup on disk; a plan that cannot
-    be made refuses with NothingWritten.
+    Restore params: record_id, include_identity, legal_ack, confirm ('RESTORE', typed by the user)
+    and optionally serial (the reviewed phone). The plan is computed again inside the job from the
+    backup on disk; a plan that cannot be made refuses with NothingWritten.
     """
     def backup(ctx, params):
         device = selected_device(monitor)
@@ -285,6 +292,7 @@ def job_kinds(service, monitor):
             return service.backup_identity(ctx, device)
 
     def restore(ctx, params):
+        check_confirmed(params)
         device = selected_device(monitor)
         with nothing_written_on_error():
             plan = service.restore_plan(params.get('record_id'), device, bool(params.get('include_identity')))

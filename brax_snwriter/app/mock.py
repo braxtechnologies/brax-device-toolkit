@@ -17,8 +17,8 @@ from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
 from brax_snwriter.app.services import identity as identity_jobs
 from brax_snwriter.app.services.identity import VERIFY_STEPS, WRITE_STEPS, IdentityService, check_write
 from brax_snwriter.app.services.meta import nothing_written
-from brax_snwriter.app.services.records import (BACKUP_STEPS, RESTORE_STEPS, build_plan, identity_support,
-                                                snapshot_values)
+from brax_snwriter.app.services.records import (BACKUP_STEPS, RESTORE_STEPS, build_plan, check_confirmed,
+                                                identity_support, snapshot_values)
 from brax_snwriter.imei import encode_record
 
 MOCK_DEVICE = {
@@ -204,6 +204,7 @@ def _records_jobs(records, monitor, step_seconds):
         return {'record_id': records.add(device['serial']), 'normal_confirmed': False}
 
     def restore(ctx, params):
+        check_confirmed(params)
         device = asdict(monitor.selected())
         try:
             plan = records.restore_plan(params.get('record_id'), device, bool(params.get('include_identity')))

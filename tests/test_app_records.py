@@ -355,14 +355,25 @@ class JobKindTests(RecordsTestBase):
         monitor = self.monitor(ut_device())
         fn, _ = records_module.job_kinds(self.service, monitor)['records.restore']
         with self.assertRaisesRegex(NothingWritten, 'acknowledg'):
-            fn(FakeCtx(), {'record_id': record, 'include_identity': True})
+            fn(FakeCtx(), {'record_id': record, 'include_identity': True, 'confirm': 'RESTORE'})
         fakes.mocks['enter_meta'].assert_not_called()
         monitor.resume.assert_called_once()
+
+    def test_restore_job_needs_typed_confirmation(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot(SERIAL, IMEI1, IMEI2))
+        fakes = EngineFakes(self, [])
+        monitor = self.monitor(ut_device())
+        fn, _ = records_module.job_kinds(self.service, monitor)['records.restore']
+        for confirm in (None, 'restore', 'WRITE'):
+            with self.assertRaisesRegex(NothingWritten, 'not confirmed by typing RESTORE. Nothing was written'):
+                fn(FakeCtx(), {'record_id': record, 'confirm': confirm})
+        fakes.mocks['enter_meta'].assert_not_called()
+        monitor.pause.assert_not_called()
 
     def test_restore_job_plan_error_is_nothing_written(self):
         fn, _ = records_module.job_kinds(self.service, self.monitor(ut_device()))['records.restore']
         with self.assertRaisesRegex(NothingWritten, 'No identity backup nope. Nothing was written'):
-            fn(FakeCtx(), {'record_id': 'nope'})
+            fn(FakeCtx(), {'record_id': 'nope', 'confirm': 'RESTORE'})
 
 
 class MetaHelperTests(unittest.TestCase):
