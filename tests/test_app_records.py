@@ -235,6 +235,12 @@ class BackupTests(RecordsTestBase):
         self.assertEqual(self.service.latest_identity(SERIAL)['id'], folder.name)
         self.assertEqual(fakes.writes, [])
 
+    def test_failed_backup_tells_how_to_restart_a_phone_left_in_service_mode(self):
+        fakes = EngineFakes(self, [])
+        fakes.mocks['inspect_imeis'].side_effect = OSError('port busy')
+        with self.assertRaisesRegex(OSError, 'port busy.*hold the power button'):
+            self.service.backup_identity(FakeCtx(), ut_device())
+
     def test_backup_refused_on_iodeos(self):
         fakes = EngineFakes(self, [])
         with self.assertRaisesRegex(ValueError, 'Identity backup is not yet verified on iodéOS'):

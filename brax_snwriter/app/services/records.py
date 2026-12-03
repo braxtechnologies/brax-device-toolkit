@@ -14,7 +14,8 @@ from brax_snwriter.advanced_records import save_snapshot, serial_text
 from brax_snwriter.app.jobs import JobCancelled
 from brax_snwriter.app.paths import new_record_path
 from brax_snwriter.app.services.meta import (enter_meta, leave_meta, monitor_paused, nothing_written,
-                                              nothing_written_on_error, platform_refusal, profile_for)
+                                              nothing_written_on_error, platform_refusal, profile_for,
+                                              service_mode_hint)
 from brax_snwriter.app.services.selection import selected_device
 from brax_snwriter.discovery import OPERATION_NAMES
 from brax_snwriter.imei import decode_record, inspect_imeis, write_assigned
@@ -182,6 +183,10 @@ class RecordsService:
         serial = device['serial']
         if ctx.cancelled:
             raise JobCancelled()
+        with service_mode_hint():  # a failure may leave the phone in service mode
+            return self._backup(ctx, device, profile, serial)
+
+    def _backup(self, ctx, device, profile, serial):
         ctx.step(BACKUP_STEPS[0])
         port = enter_meta(ctx, device, profile, self._adb_path())['port']
         ctx.step(BACKUP_STEPS[1])

@@ -370,8 +370,11 @@ class VerifyTests(IdentityTestBase):
     def test_verify_fails_when_values_did_not_persist(self):
         prepared, reviewed = self.written()
         self.fakes.reads[:] = [imei_records(None, IMEI2)]
+        ctx = FakeCtx()
         with self.assertRaisesRegex(ValueError, 'Persisted IMEI readback differs'):
-            self.service.verify(FakeCtx(), prepared, reviewed)
+            self.service.verify(ctx, prepared, reviewed)
+        # The recovery lock points at the session record of the unverified write.
+        self.assertEqual(str(ctx.record_dir), self.service.status(None)['written']['record'])
 
     def test_verify_meta_timeout_keeps_lock_with_retry_message(self):
         prepared, reviewed = self.written()
@@ -433,6 +436,16 @@ class SessionTests(IdentityTestBase):
         self.assertEqual((again['port'], again['device']['serial']), (first['port'], SERIAL))
         self.assertEqual(again['current']['imei1'], IMEI1)
         self.assertTrue(again['in_meta'])
+
+    def test_failed_prepare_tells_how_to_restart_a_phone_left_in_service_mode(self):
+        self.fakes = EngineFakes(self, [])
+        self.fakes.mocks['inspect_imeis'].side_effect = OSError('port busy')
+        with self.assertRaisesRegex(OSError, 'port busy.*hold the power button'):
+            self.service.prepare(FakeCtx(), ut_device())
+        self.fakes.mocks['enter_meta'].side_effect = TimeoutError('no META endpoint within timeout')
+        with self.assertRaisesRegex(TimeoutError, 'no META endpoint within timeout.*hold the power button'):
+            self.service.prepare(FakeCtx(), ut_device())
+        self.assertIsNone(self.service.prepared())
 
     def test_failed_read_again_keeps_the_session(self):
         self.prepare()

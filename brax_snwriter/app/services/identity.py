@@ -25,7 +25,8 @@ from brax_snwriter import mac_records, profiles
 from brax_snwriter.app.jobs import JobCancelled
 from brax_snwriter.app.paths import new_record_path
 from brax_snwriter.app.services.meta import (enter_meta, leave_meta, monitor_paused, nothing_written,
-                                             nothing_written_on_error, platform_refusal, profile_for)
+                                             nothing_written_on_error, platform_refusal, profile_for,
+                                             service_mode_hint)
 from brax_snwriter.app.services.records import BLANK_IMEI_RECORD, RecordsService
 from brax_snwriter.app.services.selection import selected_device
 from brax_snwriter.imei import inspect_imeis, validate_imei, write_assigned
@@ -285,13 +286,18 @@ class IdentityService:
             entered = {'port': previous['port'], 'usb_location': previous['usb_location']}
             ctx.log({'msg': f'The phone is already in service mode on {entered["port"]}; reading it again',
                      'level': 'info'})
+            ctx.step(PREPARE_STEPS[1])
+            # The session keeps the phone in service mode, so Leave service mode stays available.
+            current, empty, serial_blank = self._read_identity(entered['port'], serial, profile)
         else:
             self._prepared = None  # a new session; the old one no longer has the phone in service mode
-            ctx.step(PREPARE_STEPS[0])
-            entered = self._enter_meta(ctx, device, profile)
+            # A failure keeps no session, so the phone may be left in service mode: say how to restart it.
+            with service_mode_hint():
+                ctx.step(PREPARE_STEPS[0])
+                entered = self._enter_meta(ctx, device, profile)
+                ctx.step(PREPARE_STEPS[1])
+                current, empty, serial_blank = self._read_identity(entered['port'], serial, profile)
         port = entered['port']
-        ctx.step(PREPARE_STEPS[1])
-        current, empty, serial_blank = self._read_identity(port, serial, profile)
         for slot in empty:
             ctx.log({'msg': f'The IMEI record for SIM {slot} is empty', 'level': 'warn'})
         self._prepared = {
@@ -454,6 +460,7 @@ class IdentityService:
         target = dict(device, serial=written['serial'])
         values = written['values']
         record = Path(written['record'])
+        ctx.record_dir = record  # a failure from here on locks recovery on this session's record
         ctx.step(VERIFY_STEPS[0])
         if prepared['in_meta']:
             leave_meta(ctx, prepared['port'], device, profile, adb, expected_after=written['serial'])

@@ -98,7 +98,10 @@ class Api:
         if kind not in self._services.registry:
             raise ApiError('unknown_job', f'Unknown job "{kind}"')
         fn, mutating = self._services.registry[kind]
-        params = params or {}
+        params = {} if params is None else params
+        if not isinstance(params, dict):
+            # Refused before the job starts, so a mutating job leaves no recovery marker behind.
+            raise ApiError('invalid_params', 'Job parameters must be given as name and value pairs')
         try:
             return jobs.start(kind, lambda ctx: fn(ctx, params), mutating=mutating)
         except JobBusy as exc:

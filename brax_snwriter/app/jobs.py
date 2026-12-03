@@ -39,6 +39,11 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
+def _message(exc):
+    """The text of a job failure; an exception without a message is named by its type."""
+    return str(exc) or type(exc).__name__
+
+
 class JobContext:
     def __init__(self, runner, job_id, cancel_event, record_dir=None):
         self._runner = runner
@@ -134,11 +139,11 @@ class JobRunner:
         try:
             result = fn(ctx) or {}
         except NothingWritten as exc:
-            state, error, nothing_written = 'failed', str(exc), True
+            state, error, nothing_written = 'failed', _message(exc), True
         except JobCancelled:
             state, keep_marker = 'cancelled', mutating
         except Exception as exc:  # noqa: BLE001 - any failure of a job must reach the UI
-            state, error, keep_marker = 'failed', str(exc), mutating
+            state, error, keep_marker = 'failed', _message(exc), mutating
         with self._lock:
             extra = {'nothing_written': True} if nothing_written else {}
             note = ''
@@ -189,10 +194,8 @@ class JobRunner:
         self._activity(self._job['id'], msg, _ACTIVITY_LEVEL[state or 'running'])
 
     def _activity(self, job_id, msg, level):
-        extra = {'ts': _now()}
-        if job_id:
-            extra['job_id'] = job_id
-        entry = activity_event(msg, level, **extra)
+        # Stamped in local time by activity_event, like every other activity line.
+        entry = activity_event(msg, level, **({'job_id': job_id} if job_id else {}))
         self._bus.emit(entry)
         try:
             self._activity_path.parent.mkdir(parents=True, exist_ok=True)

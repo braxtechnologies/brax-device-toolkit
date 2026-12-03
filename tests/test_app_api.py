@@ -95,6 +95,15 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(self.api.get_state()['job']['id'], job_id)
         self.assertEqual(self.api.get_state()['job']['state'], 'done')
 
+    def test_start_job_rejects_params_that_are_not_an_object(self):
+        for params in (['values'], 'WRITE', 3):
+            with self.assertRaises(ApiError) as ctx:
+                self.api.start_job('flash', params)  # a mutating job: no marker may be written
+            self.assertEqual(ctx.exception.code, 'invalid_params')
+        self.assertIsNone(self.api.get_state()['job'])
+        self.assertIsNone(self.api.get_state()['recovery'])
+        self.assertFalse((self.root / 'recovery-required.json').exists())
+
     def test_second_job_maps_to_busy(self):
         self.api.start_job('read_info', {})
         with self.assertRaises(ApiError) as ctx:

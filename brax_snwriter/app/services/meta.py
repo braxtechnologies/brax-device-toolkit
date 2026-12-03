@@ -60,6 +60,31 @@ def monitor_paused(monitor):
             monitor.resume()
 
 
+SERVICE_MODE_HINT = ('If the phone screen stays dark, the phone is still in service mode: '
+                     'hold the power button until it restarts.')
+
+
+@contextmanager
+def service_mode_hint():
+    """Re-raises a failure with its message ending in how to restart a phone left in service mode.
+
+    For read-only flows that keep no session after a failure, so the screen offers no way back.
+    """
+    try:
+        yield
+    except (NothingWritten, JobCancelled):
+        raise
+    except Exception as exc:  # noqa: BLE001 - every failure may leave the phone in service mode
+        if SERVICE_MODE_HINT in str(exc):
+            raise
+        message = f'{(str(exc) or type(exc).__name__).rstrip(". ")}. {SERVICE_MODE_HINT}'
+        try:
+            hinted = type(exc)(message)
+        except Exception:  # noqa: BLE001 - an exception type that needs other arguments
+            hinted = RuntimeError(message)
+        raise hinted from exc
+
+
 def nothing_written(message):
     """NothingWritten whose message ends by saying so."""
     return NothingWritten(f'{str(message).rstrip(". ")}. Nothing was written to the phone.')

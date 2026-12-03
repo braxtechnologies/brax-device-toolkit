@@ -18,8 +18,10 @@ export function errorText(err) {
   return (err && err.message) || String(err);
 }
 
-/** The clock time of an ISO timestamp from Python; other strings pass through unchanged. */
+/** The local clock time (HH:MM:SS) of an ISO timestamp from Python; other strings pass through unchanged. */
 export function clock(ts) {
-  const m = /^\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)/.exec(ts || '');
-  return m ? m[1] : ts;
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(ts || '')) return ts;
+  const d = new Date(ts); // an offset (+00:00, +05:30, Z) is honoured; without one it is local time
+  if (Number.isNaN(d.getTime())) return ts;
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
 }

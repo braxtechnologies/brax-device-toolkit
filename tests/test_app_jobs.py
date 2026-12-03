@@ -70,6 +70,39 @@ class JobRunnerTests(unittest.TestCase):
         self.assertFalse(done['awaiting_restart'])  # a finished job never waits for a restart
         self.assertFalse([e for e in self.bus.history() if e['type'] == 'job'][-1]['awaiting_restart'])
 
+    def test_failure_without_a_message_names_the_exception(self):
+        def fn(ctx):
+            raise ValueError()
+        self.runner.start('write', fn, mutating=False)
+        job = wait_finished(self.runner)
+        self.assertEqual(job['error'], 'ValueError')
+        self.assertIn('Failed write: ValueError', [e['msg'] for e in self.bus.history() if e['type'] == 'activity'])
+
+        def refused(ctx):
+            raise NothingWritten()
+        self.runner.start('write', refused, mutating=True)
+        self.assertEqual(wait_finished(self.runner)['error'], 'NothingWritten')
+
+    @unittest.skipUnless(hasattr(__import__('time'), 'tzset'), 'needs time.tzset')
+    def test_job_activity_is_stamped_in_local_time_like_other_activity(self):
+        import os
+        import time
+        old = os.environ.get('TZ')
+        os.environ['TZ'] = 'IST-5:30'
+        time.tzset()
+        try:
+            self.runner.start('read', lambda ctx: {}, mutating=False)
+            wait_finished(self.runner)
+            stamps = [e['ts'] for e in self.bus.history() if e['type'] == 'activity']
+        finally:
+            if old is None:
+                os.environ.pop('TZ', None)
+            else:
+                os.environ['TZ'] = old
+            time.tzset()
+        self.assertTrue(stamps)
+        self.assertTrue(all(ts.endswith('+05:30') for ts in stamps), stamps)
+
     def test_success_clears_marker(self):
         self.runner.start('write', lambda ctx: {'ok': 1}, mutating=True)
         job = wait_finished(self.runner)
