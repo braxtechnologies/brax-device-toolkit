@@ -280,9 +280,12 @@ class RunDumpTests(unittest.TestCase):
         self.fake.write_text(FAKE_TOOL)
         self.tool = self.tmp / 'SPFlashToolV6.sh'
         self.tool.write_text('#!/bin/sh\nexit 99\n')
+        self.flash_xml = self.tmp / 'pkg' / 'download_agent' / 'flash.xml'
+        self.flash_xml.parent.mkdir(parents=True)
+        self.flash_xml.write_text(FLASH_XML)
         self.config = self.tmp / 'config.xml'
         self.config.write_text(spflash_dump.build_config(
-            '/p/download_agent/flash.xml', str(self.tmp / 'img'), str(self.tmp / 'logs'),
+            str(self.flash_xml), str(self.tmp / 'img'), str(self.tmp / 'logs'),
             FACTORY_PARTITIONS, system_os='LINUX'))
         self.progress, self.done, self.started, self.argvs = [], [], [], []
 
@@ -300,7 +303,9 @@ class RunDumpTests(unittest.TestCase):
             str(self.tool), str(self.config), on_progress=self.progress.append,
             on_partition_done=self.done.append, should_cancel=should_cancel,
             on_started=lambda: self.started.append(time.monotonic()), popen=self.popen(*mode),
-            out_dir=kwargs.pop('out_dir', str(self.tmp / 'img')), **kwargs)
+            out_dir=kwargs.pop('out_dir', str(self.tmp / 'img')),
+            flash_xml=kwargs.pop('flash_xml', str(self.flash_xml)),
+            log_dir=kwargs.pop('log_dir', str(self.tmp / 'logs')), **kwargs)
 
     def assert_refused(self, text, why=''):
         self.config.write_text(text)
@@ -350,6 +355,56 @@ class RunDumpTests(unittest.TestCase):
         self.config.write_text(good)
         with self.assertRaises(DumpError):
             self.run_dump('ok', out_dir=str(self.tmp / 'elsewhere'))
+
+    def test_run_dump_refuses_bad_general(self):
+        good = self.config.read_text()
+        flash = str(self.flash_xml)
+        other = self.tmp / 'other' / 'flash.xml'
+        other.parent.mkdir()
+        other.write_text(FLASH_XML)
+        logs = str(self.tmp / 'logs')
+        cases = {
+            'da-file': good.replace('<cert-file></cert-file>', '<cert-file></cert-file><da-file></da-file>'),
+            'flash-xml elsewhere': good.replace(flash, str(other)),
+            'flash-xml missing file': good.replace(flash, str(self.tmp / 'nope.xml')),
+            'auth-file not empty': good.replace('<auth-file></auth-file>', '<auth-file>/x/auth</auth-file>'),
+            'cert-file not empty': good.replace('<cert-file></cert-file>', '<cert-file>c</cert-file>'),
+            'connect-args order': good.replace('<auth-file></auth-file><cert-file></cert-file>',
+                                               '<cert-file></cert-file><auth-file></auth-file>'),
+            'general order': good.replace('<log-info', '<x').replace(
+                '<runtime-parameter', '<log-info').replace('<x', '<runtime-parameter'),
+            'missing log-info': re.sub(r'<log-info[^>]*/>', '', good),
+            'wrong log_path': good.replace(f'log_path="{logs}"', f'log_path="{self.tmp / "elsewhere"}"'),
+            'clean_hours': good.replace('clean_hours="0"', 'clean_hours="24"'),
+            'text in log-info': good.replace('clean_hours="0"/>', 'clean_hours="0">x</log-info>'),
+            'text in general': good.replace('<general>', '<general>hello'),
+            'text in commands': good.replace('<commands>', '<commands>hello'),
+            'system_os': good.replace('system_os="LINUX"', 'system_os="MACOS"'),
+            'da_log_level': good.replace('da_log_level="INFO"', 'da_log_level="TRACE"'),
+            'battery_status': good.replace('battery_status="2"', 'battery_status="3"'),
+            'log_channel': good.replace('log_channel="UART"', 'log_channel="JTAG"'),
+            'checksum_level': good.replace('checksum_level="1"', 'checksum_level="3"'),
+            'initialize_dram': good.replace('initialize_dram="YES"', 'initialize_dram="MAYBE"'),
+            'timeout_ms': good.replace('timeout_ms="180000"', 'timeout_ms="1e9"'),
+            'com_port_name': good.replace('com_port_name=""', 'com_port_name="COM3"'),
+            'baud_rate': good.replace('baud_rate=""', 'baud_rate="921600"'),
+            'com_port_type': good.replace('com_port_type="USB-PCIE"', 'com_port_type="UART"'),
+            'conn_stage': good.replace('conn_stage="2nd DA"', 'conn_stage="BROM"'),
+            'extra connect-args attr': good.replace('conn_stage="2nd DA"', 'conn_stage="2nd DA" x="1"'),
+            'extra runtime attr': good.replace('initialize_dram="YES"', 'initialize_dram="YES" x="1"'),
+            'extra log-info attr': good.replace('clean_hours="0"', 'clean_hours="0" x="1"'),
+            'extra flash-xml attr': good.replace('<flash-xml>', '<flash-xml x="1">'),
+            'extra general attr': good.replace('<general>', '<general x="1">'),
+            'extra root attr': good.replace('<cflashtool-config version="1.0">',
+                                            '<cflashtool-config version="1.0" x="1">'),
+        }
+        for why, text in cases.items():
+            self.assertNotEqual(text, good, why)
+            self.assert_refused(text, why)
+        self.config.write_text(good)
+        for kwargs in ({'flash_xml': str(other)}, {'log_dir': str(self.tmp / 'elsewhere')}):
+            with self.assertRaises(DumpError, msg=kwargs):
+                self.run_dump('ok', **kwargs)
 
     def test_is_connected(self):
         yes = ('connect brom successed.', 'Connect BROM successed', 'connect da success',

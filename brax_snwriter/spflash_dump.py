@@ -269,7 +269,7 @@ def build_config(flash_xml, out_dir, log_dir, partitions, *, system_os):
 
 
 _GENERAL = ('connect-args', 'runtime-parameter', 'log-info')
-_CONNECT_ARGS = ('flash-xml', 'auth-file', 'cert-file', 'da-file')
+_CONNECT_ARGS = ('flash-xml', 'auth-file', 'cert-file')
 
 
 def _refuse(reason):
@@ -277,20 +277,23 @@ def _refuse(reason):
 
 
 def _exact_attrs(element, required, **values):
+    """Exactly the ``required`` attributes; a value may be a string or a tuple of allowed strings."""
     if set(element.attrib) != set(required):
         _refuse(f'{element.tag} has attributes {sorted(element.attrib)}')
     for key, value in values.items():
-        if element.get(key) != value:
+        allowed = value if isinstance(value, tuple) else (value,)
+        if element.get(key) not in allowed:
             _refuse(f'{element.tag} {key}={element.get(key)!r}')
 
 
-def _validate_config(config_path, out_dir):
+def _validate_config(config_path, out_dir, flash_xml, log_dir):
     """Number of partition reads in a config, checked against an exact allow-list.
 
     The only shape accepted is the one ``build_config`` writes: ``general`` with
-    connection, runtime and log settings, then ``commands`` holding READ-PARTITION
-    for distinct allow-listed partitions into ``out_dir/<name>.img`` and one final
-    COLD-RESET REBOOT. Anything else is refused before the tool starts.
+    the connection settings for ``flash_xml``, the runtime settings and logging
+    into ``log_dir``, then ``commands`` holding READ-PARTITION for distinct
+    allow-listed partitions into ``out_dir/<name>.img`` and one final COLD-RESET
+    REBOOT. Anything else is refused before the tool starts.
     """
     try:
         root = ElementTree.parse(config_path).getroot()
@@ -298,21 +301,49 @@ def _validate_config(config_path, out_dir):
         raise DumpError(f'The SP Flash config cannot be read: {exc}') from None
     if root.tag != 'cflashtool-config':
         _refuse(f'root is {root.tag}')
+    _exact_attrs(root, ('version',))
     if [c.tag for c in root] != ['general', 'commands']:
         _refuse('the root must hold only general and commands')
     general, commands = list(root)
+    _exact_attrs(general, ())
+    _exact_attrs(commands, ())
     if sum(1 for _ in root.iter('commands')) != 1:
         _refuse('more than one commands element')
-    tags = [c.tag for c in general]
-    if len(tags) != len(set(tags)) or not set(tags) <= set(_GENERAL):
-        _refuse(f'general holds {tags}')
-    for child in general:
-        allowed = _CONNECT_ARGS if child.tag == 'connect-args' else ()
-        inner = [c.tag for c in child]
-        if len(inner) != len(set(inner)) or not set(inner) <= set(allowed):
-            _refuse(f'{child.tag} holds {inner}')
-        if any(len(c) for c in child):
+    for element in root.iter():
+        if element.tag != 'flash-xml' and (element.text or '').strip():
+            _refuse(f'{element.tag} holds text')
+        if (element.tail or '').strip():
+            _refuse(f'text after {element.tag}')
+
+    if [c.tag for c in general] != list(_GENERAL):
+        _refuse('general must hold connect-args, runtime-parameter and log-info')
+    connect, runtime, log_info = list(general)
+    _exact_attrs(connect, ('version', 'com_port_name', 'baud_rate', 'timeout_ms', 'com_port_type',
+                           'conn_stage'), com_port_name='', baud_rate='', com_port_type='USB-PCIE',
+                 conn_stage='2nd DA')
+    if not re.fullmatch(r'[0-9]+', connect.get('timeout_ms')):
+        _refuse(f'timeout_ms={connect.get("timeout_ms")!r}')
+    if [c.tag for c in connect] != list(_CONNECT_ARGS):
+        _refuse('connect-args must hold flash-xml, auth-file and cert-file')
+    for child in connect:
+        _exact_attrs(child, ())
+        if len(child):
             _refuse(f'{child.tag} has nested elements')
+    flash_path = (connect[0].text or '').strip()
+    if (not flash_path or not os.path.isfile(flash_path)
+            or os.path.realpath(flash_path) != os.path.realpath(flash_xml)):
+        _refuse(f'flash-xml is not the chosen package: {flash_path}')
+    _exact_attrs(runtime, ('version', 'da_log_level', 'system_os', 'battery_status', 'log_channel',
+                           'checksum_level', 'initialize_dram'),
+                 da_log_level=('INFO', 'DEBUG', 'WARN', 'ERROR'), system_os=SYSTEM_OS,
+                 battery_status=('0', '1', '2'), log_channel=('UART', 'USB'),
+                 checksum_level=('1', '2', '4', '6'), initialize_dram=('YES', 'NO'))
+    _exact_attrs(log_info, ('version', 'log_path', 'clean_hours'), clean_hours='0')
+    if os.path.realpath(log_info.get('log_path')) != os.path.realpath(log_dir):
+        _refuse(f'log_path is not the record\'s log folder: {log_info.get("log_path")}')
+    for element in (runtime, log_info):
+        if len(element):
+            _refuse(f'{element.tag} has nested elements')
 
     out_real = os.path.realpath(out_dir)
     items = list(commands)
@@ -389,20 +420,20 @@ def _is_connected(line):
     return re.search(r'\bconnect\b', lower) is not None and 'success' in lower
 
 
-def run_dump(tool, config_path, *, out_dir, on_progress, on_partition_done, should_cancel,
+def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_partition_done, should_cancel,
              on_started=None, on_line=None, connect_timeout=180, total_timeout=600,
              popen=subprocess.Popen):
     """Run SP Flash Tool on a read-only config and follow its output.
 
-    The config must be exactly what ``build_config`` writes for ``out_dir``;
-    see ``_validate_config``.
+    The config must be exactly what ``build_config`` writes for ``flash_xml``,
+    ``out_dir`` and ``log_dir``; see ``_validate_config``.
 
     ``on_started()`` is called once right after the tool launches: the phone may
     then be restarted (``adb reboot``) so the tool catches it in download mode.
     ``on_progress(percent)`` follows each readback line, ``on_partition_done(index)``
     each finished partition (0-based), and ``on_line(text)`` every output line.
     """
-    expected = _validate_config(config_path, out_dir)
+    expected = _validate_config(config_path, out_dir, flash_xml, log_dir)
     kwargs = dict(cwd=str(Path(tool).parent), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                   stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', bufsize=1)
     if IS_WINDOWS:
