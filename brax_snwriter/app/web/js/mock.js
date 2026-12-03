@@ -61,7 +61,11 @@ const IMEI2 = '356938035643809';
 const STEP_MS = 900;
 const IODEOS_RESTORE = 'Restore is not available on iodéOS: it has no service mode.';
 const TOOL_MISSING = 'SP Flash Tool not found — set its folder in Settings.';
-const UNLOCK_MESSAGE = "Unlock the phone's screen; it will restart automatically.";
+const UNLOCK_MESSAGE = "Unlock the phone's screen and it restarts by itself, or hold Power to restart it now.";
+// How long the real jobs wait for the phone (app/services/meta.META_WINDOW, dump.CONNECT_TIMEOUT).
+const META_WINDOW = 120;
+const CONNECT_TIMEOUT = 180;
+const deadline = (seconds) => Date.now() / 1000 + seconds;
 // Must match ONLY_THIS_PHONE in app/services/dump.py.
 const ONLY_THIS_PHONE = 'Unplug every other phone before this backup: SP Flash reads the first phone that enters download mode.';
 
@@ -170,10 +174,12 @@ export function createMockApi(emit) {
     const id = Math.random().toString(16).slice(2, 14).padEnd(12, '0');
     const token = { cancelled: false };
     cancel = { id, token };
-    // awaiting_unlock, restart_requested and record_dir as in app/jobs.py: awaiting_unlock is cleared when the
+    // awaiting_unlock, restart_deadline, restart_requested and record_dir as in app/jobs.py: awaiting_unlock and
+    // restart_deadline (epoch seconds, set with either prompt) are cleared with the prompt and when the
     // job ends, restart_requested stays set once the job ends, record_dir is filled in when it ends.
     state.job = { type: 'job', id, kind, state: 'running', step: null, done: null, total: null, result: null, error: null,
-      awaiting_restart: false, awaiting_unlock: false, restart_requested: false, record_dir: null };
+      awaiting_restart: false, awaiting_unlock: false, restart_deadline: null, restart_requested: false,
+      record_dir: null };
     let recordDir = null;
     emitJob();
     log(`Started ${kind}`);
@@ -184,8 +190,12 @@ export function createMockApi(emit) {
         if (token.cancelled) throw new Cancelled();
       },
       progress(done, total) { state.job.done = done; state.job.total = total; emitJob(); },
-      restart(on) { state.job.awaiting_restart = on; emitJob(); },
-      unlock(on) { state.job.awaiting_unlock = on; emitJob(); },
+      restart(on, until = null) {
+        state.job.awaiting_restart = on; state.job.restart_deadline = on ? until : null; emitJob();
+      },
+      unlock(on, until = null) {
+        state.job.awaiting_unlock = on; state.job.restart_deadline = on ? until : null; emitJob();
+      },
       restartRequested() { state.job.restart_requested = true; emitJob(); },
       setRecordDir(path) { recordDir = path; },
     };
@@ -207,6 +217,7 @@ export function createMockApi(emit) {
       }
       state.job.awaiting_restart = false;
       state.job.awaiting_unlock = false;
+      state.job.restart_deadline = null;
       state.job.record_dir = recordDir;
       cancel = null;
       emitJob();
@@ -215,9 +226,9 @@ export function createMockApi(emit) {
   }
 
   // The Ubuntu Touch phone (ADB on) restarts by itself: a short wait for its unlock, then the restart.
-  async function autoRestart(ctx) {
+  async function autoRestart(ctx, window = META_WINDOW) {
     log(`${UNLOCK_MESSAGE} (simulated)`, 'warn');
-    ctx.unlock(true);
+    ctx.unlock(true, deadline(window));
     try { await ctx.sleep(); } finally { ctx.unlock(false); }
     ctx.restartRequested();
     log('Restarting the phone (simulated)');
@@ -261,7 +272,7 @@ export function createMockApi(emit) {
     ctx.setRecordDir(`~/BraxDeviceToolkit/dumps/${id}`);
     ctx.step(DUMP_STEPS[1]);
     if (support.restart_needed) {
-      await autoRestart(ctx);
+      await autoRestart(ctx, CONNECT_TIMEOUT);
     } else {
       ctx.restartRequested();
       log('Restarting the phone into download mode (simulated)');
@@ -304,7 +315,7 @@ export function createMockApi(emit) {
       // and is not back on ADB yet, so it is restarted by hand.
       if (label === RESTORE_STEPS[0]) await autoRestart(ctx);
       const manual = label === RESTORE_STEPS[2];
-      if (manual) { log('Restart the phone now (simulated)', 'warn'); ctx.restart(true); }
+      if (manual) { log('Restart the phone now (simulated)', 'warn'); ctx.restart(true, deadline(META_WINDOW)); }
       try { await ctx.sleep(); } finally { if (state.job.awaiting_restart) ctx.restart(false); }
     }
     return { written: true, verified: true, initialized_blank: [], normal_confirmed: false,

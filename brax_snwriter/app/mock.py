@@ -22,10 +22,10 @@ from brax_snwriter.app.devices import DeviceSnapshot
 from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
 from brax_snwriter.app.services import dump as dump_jobs
 from brax_snwriter.app.services import identity as identity_jobs
-from brax_snwriter.app.services.dump import (CHECK_MATCHED, CHECK_SINGLE, DUMP_STEPS,
+from brax_snwriter.app.services.dump import (CHECK_MATCHED, CHECK_SINGLE, CONNECT_TIMEOUT, DUMP_STEPS,
                                              ONLY_THIS_PHONE, DumpService)
 from brax_snwriter.app.services.identity import VERIFY_STEPS, WRITE_STEPS, IdentityService, check_write
-from brax_snwriter.app.services.meta import nothing_written
+from brax_snwriter.app.services.meta import META_WINDOW, nothing_written
 from brax_snwriter.app.services.records import (ADB_BACKUP_STEPS, BACKUP_STEPS, RESTORE_STEPS, build_plan,
                                                 check_confirmed, identity_support, snapshot_summary,
                                                 snapshot_values)
@@ -220,10 +220,15 @@ class MockRecords:
         return rid
 
 
-def _auto_restart(ctx, step_seconds):
+def _deadline(window):
+    """The simulated end of the wait for the phone (epoch seconds), as the real jobs send it."""
+    return time.time() + window
+
+
+def _auto_restart(ctx, step_seconds, window=META_WINDOW):
     """A simulated automatic restart of the Ubuntu Touch phone: a short wait for the unlock, then the restart."""
     ctx.log({'msg': f'{UNLOCK_MESSAGE} (simulated)', 'level': 'warn'})
-    ctx.awaiting_unlock(True)
+    ctx.awaiting_unlock(True, deadline=_deadline(window))
     try:
         time.sleep(step_seconds)
         if ctx.cancelled:
@@ -243,7 +248,7 @@ def _steps(ctx, steps, step_seconds, restart_at=(), auto_at=()):
             _auto_restart(ctx, step_seconds)
         if step in restart_at:
             ctx.log({'msg': 'Restart the phone now (simulated)', 'level': 'warn'})
-            ctx.awaiting_restart(True)
+            ctx.awaiting_restart(True, deadline=_deadline(META_WINDOW))
         time.sleep(step_seconds)
         if step in restart_at:
             ctx.awaiting_restart(False)
@@ -336,7 +341,7 @@ class MockDump(DumpService):
         ctx.record_dir = self._dumps / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-mockdump')
         ctx.step(DUMP_STEPS[1])
         if support['restart_needed']:  # Ubuntu Touch with ADB: restarts by itself once unlocked
-            _auto_restart(ctx, self._step_seconds)
+            _auto_restart(ctx, self._step_seconds, window=CONNECT_TIMEOUT)
         else:
             ctx.restart_requested()
             ctx.log({'msg': 'Restarting the phone into download mode (simulated)'})
@@ -399,7 +404,7 @@ class MockIdentity(IdentityService):
             _auto_restart(ctx, self._step_seconds)
         if manual:
             ctx.log({'msg': 'Restart the phone now (simulated)', 'level': 'warn'})
-            ctx.awaiting_restart(True)
+            ctx.awaiting_restart(True, deadline=_deadline(META_WINDOW))
         try:
             self._pause(ctx)
         finally:

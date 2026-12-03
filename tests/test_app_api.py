@@ -258,6 +258,8 @@ class AppApiTests(unittest.TestCase):
         jobs = [e for e in self.bus.history()[mark:] if e['type'] == 'job']
         # Just out of service mode the phone is not back on ADB yet, so it is restarted by hand.
         self.assertEqual((rises(jobs, 'awaiting_unlock'), rises(jobs, 'awaiting_restart')), (0, 1))
+        deadlines = [e['restart_deadline'] for e in jobs if e['awaiting_restart']]
+        self.assertTrue(deadlines and all(abs(d - time.time() - 120) < 10 for d in deadlines), deadlines)
         self.assertIsNone(self.api.get_state()['recovery'])
         self.assertIsNone(self.api.get_state()['pending_verify'])
         self.assertIsNone(self.api.identity_status()['prepared'])
@@ -454,7 +456,12 @@ class AppApiTests(unittest.TestCase):
         jobs = [e for e in bus.history() if e['type'] == 'job']
         self.assertEqual((rises(jobs, 'awaiting_unlock'), rises(jobs, 'awaiting_restart')), (1, 0))
         logged = ' | '.join(e['msg'] for e in bus.history() if e['type'] == 'activity')
-        self.assertIn("Unlock the phone's screen; it will restart automatically. (simulated)", logged)
+        self.assertIn("Unlock the phone's screen and it restarts by itself, or hold Power to restart it now. "
+                      "(simulated)", logged)
+        # The unlock prompt carries the deadline of the tool's window, cleared with the prompt.
+        deadlines = [e['restart_deadline'] for e in jobs if e['awaiting_unlock']]
+        self.assertTrue(deadlines and all(abs(d - time.time() - 180) < 10 for d in deadlines), deadlines)
+        self.assertIsNone(jobs[-1]['restart_deadline'])
         self.assertLess(logged.index('Unlock the phone'), logged.index('Restarting the phone (simulated)'))
 
     def test_mock_dump_cancel_names_the_folder(self):
