@@ -13,10 +13,10 @@ installation, formatting and PC setup are not part of this build.
 | --- | --- |
 | Supported phone | BraX3 only. Any other phone is shown as unsupported. |
 | OS detection | iodéOS and Ubuntu Touch are detected. Any other OS gets an Unsupported state with its reason. |
-| Identity backup, restore, write and verify (IMEI) on Ubuntu Touch | Available on Linux only. On Windows the app refuses it in this beta, because entering service mode there is not tested yet. |
+| Identity backup, restore, write and verify (IMEI) on Ubuntu Touch | Available on Linux only. On Windows the app refuses it in this beta, because entering service mode there is not tested yet. Ubuntu Touch phones restart automatically when developer mode (ADB) is on and the screen is unlocked; otherwise the app asks for a manual restart. |
 | Identity backup on iodéOS (over ADB) | Read-only; the phone does not restart. Reads the serial, IMEI SIM 1/2 and Bluetooth MAC through USB debugging on iodéOS 7.10 builds the app recognises. |
 | Identity restore and write on iodéOS | Not available: iodéOS has no service (META) mode. |
-| Factory partitions backup | Read-only dump of proinfo, nvcfg, nvdata, nvram, protect1, protect2 and persist (about 241 MB / 230 MiB, about 1-2 minutes) through the vendor SP Flash Tool v6. Also decodes the factory Wi-Fi and Bluetooth MAC from nvdata. On Ubuntu Touch only that phone may be connected; on iodéOS the dump is matched to the phone by its Bluetooth MAC. Verified on Linux with iodéOS 7.10; Windows is untested; the Ubuntu Touch dump is pending a manual-restart test. |
+| Factory partitions backup | Read-only dump of proinfo, nvcfg, nvdata, nvram, protect1, protect2 and persist (about 241 MB / 230 MiB, about 1-2 minutes) through the vendor SP Flash Tool v6. Also decodes the factory Wi-Fi and Bluetooth MAC from nvdata. On Ubuntu Touch only that phone may be connected, and it restarts into download mode automatically when developer mode (ADB) is on and the screen is unlocked (otherwise the app asks for a manual restart); on iodéOS the dump is matched to the phone by its Bluetooth MAC. Verified on Linux with iodéOS 7.10; Windows is untested; the Ubuntu Touch dump is pending a hardware test. |
 | Install OS, PC Setup, Rescue and Logs bundle | Not in this build; they come in later beta builds |
 | Home, first run, Logs and Settings (light or dark theme) | Available |
 
