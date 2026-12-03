@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Header and device panel</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.tb-h{display:flex;align-items:center;gap:14px;height:44px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--line)}
+.tb-d{display:flex;align-items:stretch;background:var(--surface);border-bottom:1px solid var(--line);min-height:88px;flex-wrap:wrap}
+.tb-c{display:flex;flex-direction:column;justify-content:center;gap:3px;padding:10px 18px;border-left:1px solid var(--line);min-width:0;flex:1 1 150px}
+.tb-c:first-child{border-left:0;flex:1.25 1 220px;flex-direction:row;align-items:center;justify-content:flex-start;gap:14px}
+.tb-big{font-family:var(--display);font-weight:600;font-size:14px;color:var(--t1);line-height:1.3}
+.tb-x{appearance:none;border:1px solid var(--line2);background:transparent;color:var(--t2);font-family:var(--display);font-weight:600;font-size:11px;letter-spacing:.08em;text-transform:uppercase;height:28px;padding:0 10px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.tb-x.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.tb-menu{position:absolute;top:84px;left:16px;width:320px;z-index:40;padding:6px;gap:2px}
+</style>
+</helmet>
+<div class="bx {{themeCls}}" style="position: relative">
+  <div class="tb-h">
+    <span style="font-family: var(--display); font-weight: 600; font-size: 20px; letter-spacing: -0.02em; color: var(--t1)">brax</span>
+    <span class="cap" style="color: var(--t3)">Device Toolkit</span>
+    <span class="xs t4">v1.4.2 · Linux</span>
+    <span class="sp"></span>
+    <sc-if value="{{ offline }}" hint-placeholder-val="{{ false }}">
+      <span class="pill warn">Offline · cached catalog from 1 Dec</span>
+    </sc-if>
+    <sc-if value="{{ expert }}" hint-placeholder-val="{{ false }}">
+      <span class="xs t4">Expert mode is on for this session. It turns off when the app restarts.</span>
+    </sc-if>
+    <button type="button" class="tb-x {{expertCls}}" onClick="{{ toggleExpert }}" aria-pressed="{{ expertAria }}">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px"><path d="M12 3l8 4v5c0 5-3.4 8-8 9-4.600-1-8-4-8-9V7z"/></svg>
+      {{ modeLabel }}
+    </button>
+  </div>
+
+  <div class="tb-d">
+    <sc-if value="{{ isNone }}" hint-placeholder-val="{{ false }}">
+      <div class="tb-c" style="flex: 1 1 100%">
+        <div class="phone offp" style="opacity: 0.45"></div>
+        <div class="col tight grow">
+          <div class="tb-big">Connect your phone</div>
+          <div class="sm">Use the data cable that came with the phone, plugged straight into this PC — no USB hub. The toolkit detects it automatically.</div>
+        </div>
+        <span class="row" style="gap: 8px"><span class="spin"></span><span class="sm t4">Waiting for a device</span></span>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ isChip }}" hint-placeholder-val="{{ false }}">
+      <div class="tb-c" style="flex: 1 1 100%">
+        <div class="phone offp"></div>
+        <div class="col tight grow">
+          <div class="tb-big">Unidentified device · chip MT6835</div>
+          <div class="sm">The phone is powered off or not starting, so it only reports its chip. Port <span class="v">/dev/ttyACM0</span></div>
+        </div>
+        <span class="pill warn">Flash · BROM</span>
+        <span class="pill">Model not confirmed</span>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ hasDevice }}" hint-placeholder-val="{{ true }}">
+      <div class="tb-c">
+        <div class="phone"></div>
+        <div class="col tight grow">
+          <div class="tb-big">BraX3</div>
+          <div class="sm">Serial <span class="v">BX3A24071193</span></div>
+          <button type="button" class="tb-x" style="height: 22px; padding: 0 8px; font-size: 10px; align-self: flex-start; margin-top: 2px" onClick="{{ toggleMenu }}" aria-expanded="{{ menuAria }}">2 devices connected
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="tb-c">
+        <span class="cap">Operating system</span>
+        <span class="tb-big">{{ osName }}</span>
+        <span class="xs">Build <span class="v">{{ osBuild }}</span></span>
+      </div>
+      <div class="tb-c" style="flex-grow: 1.3">
+        <span class="cap">Connection</span>
+        <span class="row" style="gap: 8px"><span class="pill {{modeCls}}">{{ modeName }}</span><span class="xs t4">{{ modeTech }}</span></span>
+        <span class="xs">{{ modeHint }}</span>
+      </div>
+      <div class="tb-c">
+        <span class="cap">Bootloader</span>
+        <span class="row" style="gap: 8px">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+          <span class="tb-big">{{ blName }}</span>
+        </span>
+        <span class="xs">{{ blHint }}</span>
+      </div>
+      <div class="tb-c" style="flex-grow: 1.3">
+        <span class="cap">Backup</span>
+        <span class="row" style="gap: 8px"><span class="pill ok">Protected</span></span>
+        <span class="xs">Device image 3 days ago</span>
+      </div>
+      <div class="tb-c" style="flex: 0 1 120px">
+        <span class="cap">Battery</span>
+        <span class="tb-big">78%</span>
+        <div class="bar ok" style="height: 4px"><i style="width: 78%"></i></div>
+      </div>
+    </sc-if>
+  </div>
+
+  <sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+    <div class="card tb-menu" style="box-shadow: var(--sh3)">
+      <div class="cap" style="padding: 8px 10px 4px">Connected devices</div>
+      <button type="button" class="choice on" style="padding: 10px 12px" onClick="{{ toggleMenu }}">
+        <div class="phone" style="width: 22px; height: 38px; border-radius: 5px"></div>
+        <span class="col tight grow"><span class="h3">BraX3 · iodéOS 7.9</span><span class="xs"><span class="v">BX3A24071193</span> · Normal</span></span>
+        <span class="pill acc nodot">Active</span>
+      </button>
+      <button type="button" class="choice" style="padding: 10px 12px" onClick="{{ toggleMenu }}">
+        <div class="phone offp" style="width: 22px; height: 38px; border-radius: 5px"></div>
+        <span class="col tight grow"><span class="h3">BraX3 · Ubuntu Touch</span><span class="xs"><span class="v">BX3A24080417</span> · Bootloader</span></span>
+      </button>
+      <div class="xs t4" style="padding: 6px 10px 8px">Operations always run on the active device only. Its serial is shown in every confirmation.</div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ asking }}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="dialog" role="dialog" aria-label="Turn on Expert mode">
+        <span class="eyebrow">— Expert mode</span>
+        <h2 class="h2">More control. Fewer guard rails.</h2>
+        <p>Expert mode shows extra options inside the same screens: raw images, custom identifiers, local packages and experimental paths. Some of them can leave a phone unable to start, or without a working radio.</p>
+        <div class="note warn">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+          <span>Automatic backups, pre-flight checks and typed confirmations stay on. Expert mode lasts for this session and turns off when the app restarts.</span>
+        </div>
+        <label class="chk"><input type="checkbox" checked="{{ ack }}" onChange="{{ toggleAck }}"><span>I understand that Expert operations are my responsibility, and I have a verified backup.</span></label>
+        <div class="row" style="justify-content: flex-end">
+          <button type="button" class="btn ghost" onClick="{{ cancelAsk }}">Stay in Standard</button>
+          <button type="button" class="btn primary {{ackCls}}" onClick="{{ confirmAsk }}">Turn on Expert mode</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"device":{"editor":"enum","options":["connected","none","wrongmode","service","flash","chip","ut"],"default":"connected"},"expert":{"editor":"boolean","default":false},"offline":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"onExpert":{"editor":null},"$preview":{"width":1280,"height":136}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const device = p.device ?? 'connected';
+    const expert = s.expert ?? p.expert ?? false;
+    const modes = {
+      connected: ['Normal', 'ok', 'ADB · Android', 'Ready for backup and updates'],
+      wrongmode: ['Normal', 'ok', 'ADB · Android', 'This task needs Service mode'],
+      service: ['Service', 'ver', 'META', 'The screen stays dark in this mode'],
+      flash: ['Flash', 'acc', 'BROM / Preloader', 'Power off, then plug in the cable'],
+      ut: ['Bootloader', 'info', 'fastboot', 'Hold Volume down + Power to get here']
+    };
+    const m = modes[device] || modes.connected;
+    const setExpert = (v) => { this.setState({ expert: v, asking: false, ack: false }); if (p.onExpert) p.onExpert(v); };
+    return {
+      themeCls: p.dark ? 'dark' : '',
+      offline: !!p.offline,
+      expert, expertCls: expert ? 'on' : '', expertAria: expert ? 'true' : 'false',
+      modeLabel: expert ? 'Expert mode' : 'Standard mode',
+      isNone: device === 'none', isChip: device === 'chip',
+      hasDevice: device !== 'none' && device !== 'chip',
+      osName: device === 'ut' ? 'Ubuntu Touch' : 'iodéOS 7.9',
+      osBuild: device === 'ut' ? '24.04-1.1 r412' : '7.9-20261114',
+      blName: device === 'ut' || p.unlocked ? 'Unlocked' : 'Locked',
+      blHint: device === 'ut' || p.unlocked ? 'Verified boot is off' : 'Verified boot is on',
+      modeName: m[0], modeCls: m[1], modeTech: m[2], modeHint: m[3],
+      menuOpen: !!s.menu, menuAria: s.menu ? 'true' : 'false',
+      toggleMenu: () => this.setState({ menu: !s.menu }),
+      asking: !!s.asking, ack: !!s.ack, ackCls: s.ack ? '' : 'off',
+      toggleExpert: () => { if (expert) setExpert(false); else this.setState({ asking: true }); },
+      toggleAck: () => this.setState({ ack: !s.ack }),
+      cancelAsk: () => this.setState({ asking: false, ack: false }),
+      confirmAsk: () => { if (s.ack) setExpert(true); }
+    };
+  }
+}
+</script>
+</body>
+</html>

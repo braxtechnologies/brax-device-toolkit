@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+  <dc-import name="TopBar" device="{{ device }}" expert="{{ expert }}" dark="{{ dark }}" on-expert="{{ setExpert }}" hint-size="100%,133px"></dc-import>
+  <div class="body">
+    <div class="side-slot"><dc-import name="SideNav" active="home" expert="{{ expert }}" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+    <main class="main">
+
+      <sc-if value="{{ isConnected }}" hint-placeholder-val="{{ true }}">
+        <div class="col tight">
+          <span class="eyebrow">— Home</span>
+          <h1 class="h1">BraX3 is connected and protected.</h1>
+        </div>
+        <span class="cap">Recommended next</span>
+        <div class="col" style="gap: 10px">
+          <a class="choice" href="Install.dc.html">
+            <span class="chip"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11M7.5 10l4.5 4.5 4.5-4.5M5 20h14"/></svg></span>
+            <span class="col tight grow"><span class="h3">Update available: iodéOS 7.10</span><span class="sm">Released 28 Nov 2026 · 1.8 GB · your data will be kept</span></span>
+            <span class="pill ver">Verified by Brax</span>
+            <span class="btn primary s">Review update</span>
+          </a>
+          <a class="choice" href="Backup.dc.html">
+            <span class="chip q"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM4 7l2-3h12l2 3M12 11v5M9.5 14l2.5 2.5 2.5-2.5"/></svg></span>
+            <span class="col tight grow"><span class="h3">Protect your data — no My data backup yet</span><span class="sm">Photos, downloads and documents are only on the phone. About 12 minutes for 9.4 GB.</span></span>
+            <span class="pill warn">Not backed up</span>
+            <span class="btn s">Back up</span>
+          </a>
+          <a class="choice" href="Settings.dc.html">
+            <span class="chip q"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.300M20 4v4h-4M20 12a8 8 0 0 1-14 5.300M4 20v-4h4"/></svg></span>
+            <span class="col tight grow"><span class="h3">Toolkit update 1.5.0 is ready</span><span class="sm">Signed by Brax · you are always asked before it installs</span></span>
+            <span class="pill info">Stable channel</span>
+            <span class="btn s">See changes</span>
+          </a>
+        </div>
+        <div class="grid2">
+          <div class="card">
+            <span class="cap">This device</span>
+            <dl class="kv" style="margin: 0">
+              <span class="k">Model</span><span class="t1">BraX3 · MediaTek MT6835</span>
+              <span class="k">Serial</span><span><span class="v">BX3A24071193</span></span>
+              <span class="k">IMEI 1</span><span><span class="v">356938112044178</span></span>
+              <span class="k">OS build</span><span><span class="v">iodéOS 7.9-20261114</span></span>
+              <span class="k">Firmware profile</span><span class="row" style="gap: 8px"><span class="t1">brax3-iode-7.x</span><span class="pill ok">Verified</span></span>
+              <span class="k">USB</span><span class="t1">Direct port 1-2 · data cable</span>
+            </dl>
+          </div>
+          <div class="card">
+            <span class="cap">Backups for this serial</span>
+            <div class="row"><span class="dot ok"></span><span class="grow t1">Identity</span><span class="sm">30 Nov · verified</span></div>
+            <div class="row"><span class="dot ok"></span><span class="grow t1">Device image</span><span class="sm">30 Nov · 23/23 partitions</span></div>
+            <div class="row"><span class="dot warn"></span><span class="grow t1">My data</span><span class="sm">None yet</span></div>
+            <hr class="hr">
+            <div class="row wrap">
+              <a class="btn s" href="Backup.dc.html">Open backups</a>
+              <a class="btn ghost s" href="Logs.dc.html">Collect support bundle</a>
+              <a class="btn ghost s" href="Rescue.dc.html">Something is wrong →</a>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isNone }}" hint-placeholder-val="{{ false }}">
+        <div class="col tight">
+          <span class="eyebrow">— Home</span>
+          <h1 class="h1">Connect your phone.</h1>
+          <p class="lede">Nothing is connected yet. Plug a BraX3 straight into this PC with a data cable and it appears here by itself.</p>
+        </div>
+        <div class="grid2">
+          <div class="card" style="align-items: center; text-align: center; gap: 14px; padding: 28px">
+            <div class="phone big offp" style="opacity: 0.5"></div>
+            <div class="row" style="gap: 8px"><span class="spin"></span><span class="h3">Waiting for a device</span></div>
+            <div class="bar ind" style="width: 220px"><i></i></div>
+            <p class="xs t4">Watching USB for vendor <span class="v">0e8d</span> · PC Setup: 5 of 5 OK</p>
+          </div>
+          <div class="col">
+            <div class="card flat">
+              <span class="h3">Phone is on, but not showing up?</span>
+              <span class="sm">1. Try another cable — many cables only charge.<br>2. Use a port on the PC itself, not a hub or dock.<br>3. On the phone, turn on USB debugging and tap Allow.</span>
+              <a class="btn s" style="align-self: flex-start" href="PCSetup.dc.html">Re-check this PC</a>
+            </div>
+            <div class="card flat">
+              <span class="h3">Phone won't start at all?</span>
+              <span class="sm">Rescue finds a powered-off or bricked phone by its chip and leads you from the symptom to a fix.</span>
+              <a class="btn primary s" style="align-self: flex-start" href="Rescue.dc.html">Open Rescue</a>
+            </div>
+          </div>
+        </div>
+        <p class="sm t4">Without a phone you can still browse <a href="Backup.dc.html">backups</a>, check <a href="PCSetup.dc.html">PC Setup</a> and read <a href="Logs.dc.html">logs</a>.</p>
+      </sc-if>
+
+      <sc-if value="{{ isChip }}" hint-placeholder-val="{{ false }}">
+        <div class="col tight">
+          <span class="eyebrow">— Device found by chip</span>
+          <h1 class="h1">Is this your BraX3?</h1>
+          <p class="lede">A powered-off phone only reports its chip, <span class="v">MT6835</span>. The toolkit needs to know the model before it reads or writes anything. Until you confirm, it stays read-only.</p>
+        </div>
+        <div class="grid2">
+          <button type="button" class="choice {{pickBrax}}" onClick="{{ chooseBrax }}">
+            <div class="phone"></div>
+            <span class="col tight grow"><span class="h3">Yes, it is a BraX3</span><span class="sm">MediaTek MT6835 · the only model in the manifest with this chip</span></span>
+            <span class="pill ok">Supported</span>
+          </button>
+          <button type="button" class="choice {{pickOther}}" onClick="{{ chooseOther }}">
+            <span class="chip q">?</span>
+            <span class="col tight grow"><span class="h3">No, it is something else</span><span class="sm">Other MT6835 devices are not in the manifest</span></span>
+            <span class="pill">Read-only</span>
+          </button>
+        </div>
+        <sc-if value="{{ pickedOther }}" hint-placeholder-val="{{ false }}">
+          <div class="note warn">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+            <span><b>This device is not supported.</b> The toolkit only writes to devices in the signed manifest. You can still run the read-only probe and collect logs for Brax support.</span>
+          </div>
+        </sc-if>
+        <div class="card flat">
+          <span class="cap">Read-only probe</span>
+          <dl class="kv" style="margin: 0">
+            <span class="k">Chip</span><span><span class="v">MT6835 (0x1209)</span></span>
+            <span class="k">Port</span><span><span class="v">/dev/ttyACM0</span> · BROM</span>
+            <span class="k">Secure boot</span><span class="t1">On · download agent must be signed</span>
+            <span class="k">Written so far</span><span class="t1">Nothing</span>
+          </dl>
+        </div>
+        <div class="row">
+          <a class="btn primary {{confirmCls}}" href="Rescue.dc.html">Confirm and open Rescue</a>
+          <a class="btn ghost" href="Logs.dc.html">Collect logs only</a>
+        </div>
+      </sc-if>
+    </main>
+  </div>
+  <dc-import name="ActivityDrawer" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"device":{"editor":"enum","options":["connected","none","chip"],"default":"connected"},"expert":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const device = p.device ?? 'connected';
+    const pick = s.pick ?? 'brax';
+    return {
+      themeCls: p.dark ? 'dark' : '', dark: !!p.dark,
+      expert: s.expert ?? p.expert ?? false,
+      setExpert: (v) => this.setState({ expert: v }),
+      device,
+      isConnected: device === 'connected', isNone: device === 'none', isChip: device === 'chip',
+      pickBrax: pick === 'brax' ? 'on' : '', pickOther: pick === 'other' ? 'on' : '',
+      pickedOther: pick === 'other', confirmCls: pick === 'brax' ? '' : 'off',
+      chooseBrax: () => this.setState({ pick: 'brax' }),
+      chooseOther: () => this.setState({ pick: 'other' })
+    };
+  }
+}
+</script>
+</body>
+</html>

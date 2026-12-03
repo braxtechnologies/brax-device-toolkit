@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Install OS</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+  <dc-import name="TopBar" device="{{ device }}" expert="{{ expert }}" offline="{{ offline }}" dark="{{ dark }}" on-expert="{{ setExpert }}" hint-size="100%,133px"></dc-import>
+  <sc-if value="{{ isRecovery }}" hint-placeholder-val="{{ false }}">
+    <div class="banner" style="background: #C8281A; color: #fff">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+      Recovery required — Install OS stopped halfway on BX3A24071193. Other tasks are locked until this is sorted out.
+    </div>
+  </sc-if>
+  <sc-if value="{{ isProgress }}" hint-placeholder-val="{{ false }}">
+    <div class="banner">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v6M15 3v6M6 9h12v4a6 6 0 0 1-12 0zM12 19v2"/></svg>
+      Don't unplug the phone or close the lid. Sleep is blocked on this PC until the install finishes.
+    </div>
+  </sc-if>
+  <div class="body">
+    <div class="side-slot"><dc-import name="SideNav" active="install" expert="{{ expert }}" locked="{{ isRecovery }}" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+    <main class="main">
+      <div class="row top wrap">
+        <div class="col tight grow">
+          <span class="eyebrow">— Install OS</span>
+          <h1 class="h1">{{ title }}</h1>
+        </div>
+        <sc-if value="{{ picked }}" hint-placeholder-val="{{ false }}">
+          <span class="row" style="gap: 8px"><span class="t1">{{ pkgName }}</span><span class="tag">{{ pkgMethod }}</span><span class="pill ver">Verified by Brax</span></span>
+        </sc-if>
+      </div>
+
+      <div class="stepper" role="list" aria-label="Install steps">
+        <sc-for list="{{ steps }}" as="st" hint-placeholder-count="8">
+          <div class="st {{st.cls}}" role="listitem"><span class="n">{{ st.n }}</span><span>{{ st.label }}</span></div>
+        </sc-for>
+      </div>
+
+      <!-- 1 · Choose OS -->
+      <sc-if value="{{ isChoose }}" hint-placeholder-val="{{ true }}">
+        <sc-if value="{{ prereq }}" hint-placeholder-val="{{ false }}">
+          <div class="note risk">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>
+            <span class="grow"><b>This PC is missing SP Flash Tool.</b> Packages that install through SP Flash can't start until it is in place. It is a 62 MB signed download.</span>
+            <a class="btn primary s" href="PCSetup.dc.html">Fix in PC Setup</a>
+          </div>
+        </sc-if>
+        <sc-if value="{{ offline }}" hint-placeholder-val="{{ false }}">
+          <div class="note warn">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M8.500 16.500a5 5 0 0 1 7 0M5 13a10 10 0 0 1 4-2.500M19 13a10 10 0 0 0-5-2.800M12 20v.5"/></svg>
+            <span><b>You are offline.</b> Showing the catalog and manifest cached on 1 Dec 2026, 21:40. Packages already on this PC can be installed. Others wait until <span class="v">download.os-source.co</span> is reachable.</span>
+          </div>
+        </sc-if>
+        <div class="row wrap">
+          <div class="seg" role="group" aria-label="OS family">
+            <sc-for list="{{ fams }}" as="f" hint-placeholder-count="4"><button type="button" class="{{f.cls}}" onClick="{{ f.pick }}">{{ f.name }}</button></sc-for>
+          </div>
+          <span class="sp"></span>
+          <span class="xs t4">Catalog: <span class="v">download.os-source.co/brax3/</span></span>
+          <button type="button" class="btn s" onClick="{{ toggleImport }}">Import local package</button>
+        </div>
+        <sc-if value="{{ importing }}" hint-placeholder-val="{{ false }}">
+          <div class="card flat">
+            <div class="row"><span class="h3 grow">Import local package</span><span class="pill ver">Verified by Brax</span></div>
+            <dl class="kv sm" style="margin: 0">
+              <span class="k">Package</span><span><span class="v">~/Downloads/brax3-iode-7.10-spflash.zip</span> · 1.8 GB</span>
+              <span class="k">Checksum file</span><span><span class="v">brax3-iode-7.10-spflash.zip.sha256</span> · matches</span>
+              <span class="k">sha256</span><span><span class="v">9f2c41d7…a07be3c1</span> · equals the checksum Brax published</span>
+              <span class="k">Platform</span><span class="t1">BraX3 · MT6835 — matches the connected phone</span>
+            </dl>
+            <p class="xs t4">Standard mode accepts a local package only when its checksum matches and it targets BraX3. <sc-if value="{{ expert }}" hint-placeholder-val="{{ false }}"><span class="t1">Expert: unsigned or mismatched packages are allowed after a warning, and the choice is written to the activity log.</span></sc-if></p>
+          </div>
+        </sc-if>
+        <div class="card pad0">
+          <div class="list">
+            <sc-for list="{{ pkgs }}" as="k" hint-placeholder-count="3">
+              <button type="button" class="li choice {{k.cls}}" style="border-radius: 0; border-width: 0 0 1px; width: 100%" onClick="{{ k.pick }}" aria-pressed="{{ k.aria }}">
+                <span class="col tight grow"><span class="row" style="gap: 8px"><span class="h3">{{ k.name }}</span><sc-if value="{{ k.note }}" hint-placeholder-val="{{ false }}"><span class="pill acc nodot">{{ k.note }}</span></sc-if></span><span class="xs t4">{{ k.meta }}</span></span>
+                <span class="tag">{{ k.method }}</span>
+                <span class="w3"><span class="pill {{k.trustCls}}">{{ k.trust }}</span></span>
+                <span class="w2"><span class="pill {{k.statCls}}">{{ k.stat }}</span></span>
+              </button>
+            </sc-for>
+          </div>
+        </div>
+        <div class="row"><span class="sp"></span><button type="button" class="btn primary {{nextCls}}" onClick="{{ next }}">Check compatibility</button></div>
+      </sc-if>
+
+      <!-- 2 · Compatibility -->
+      <sc-if value="{{ isCompat }}" hint-placeholder-val="{{ false }}">
+        <div class="card">
+          <div class="row"><span class="h2 grow">{{ compatHead }}</span><span class="pill {{compatCls}}">{{ compatPill }}</span></div>
+          <div class="row top"><span class="pill ok w1">Pass</span><span class="grow">The package targets BraX3 (MT6835) — the connected phone.</span></div>
+          <div class="row top"><span class="pill ok w1">Pass</span><span class="grow">Firmware profile <span class="v">{{ profile }}</span> is in the signed manifest and was tested on hardware.</span></div>
+          <div class="row top"><span class="pill ok w1">Pass</span><span class="grow">Signature and checksum of the package are valid.</span></div>
+          <div class="row top"><span class="pill warn w1">Warning</span><span class="grow">{{ compatWarn }}</span></div>
+          <hr class="hr">
+          <p class="xs t4">Firmware profiles are fail-closed. A combination that is not in the manifest is read-only: the toolkit shows it, but will not write it.</p>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button><span class="sp"></span><button type="button" class="btn primary" onClick="{{ next }}">Continue</button></div>
+      </sc-if>
+
+      <!-- 3 · Backup gate -->
+      <sc-if value="{{ isGate }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2">
+          <div class="card sel">
+            <div class="row"><span class="h2 grow">Device image found</span><span class="pill ok">Verified</span></div>
+            <p>A verified device-image backup exists for serial <span class="v">BX3A24071193</span>. If this install goes wrong, the phone can be put back exactly as it was.</p>
+            <dl class="kv sm" style="margin: 0"><span class="k">Taken</span><span class="t1">30 Nov 2026, 18:31 · 3 days ago</span><span class="k">Check</span><span class="t1">23/23 partitions matched</span><span class="k">Identity</span><span class="t1">A fresh identity backup is taken automatically before the write</span></dl>
+          </div>
+          <div class="card flat">
+            <span class="h3">Want a newer one first?</span>
+            <p class="sm">Making a new device image takes about 25 minutes. The phone restarts into Flash mode and back.</p>
+            <a class="btn s" style="align-self: flex-start" href="Backup.dc.html">Make a new device image</a>
+            <sc-if value="{{ expert }}" hint-placeholder-val="{{ false }}">
+              <hr class="hr">
+              <span class="pill acc nodot" style="align-self: flex-start">Expert</span>
+              <p class="sm">Without a device image this gate blocks the install. Expert mode can skip it by typing <span class="v">SKIP BACKUP</span>.</p>
+            </sc-if>
+          </div>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button><span class="sp"></span><button type="button" class="btn primary" onClick="{{ next }}">Continue</button></div>
+      </sc-if>
+
+      <!-- 4 · Keep or wipe -->
+      <sc-if value="{{ isWipe }}" hint-placeholder-val="{{ false }}">
+        <sc-if value="{{ mustWipe }}" hint-placeholder-val="{{ false }}">
+          <div class="note warn">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+            <span><b>This install will erase your data, because you are switching from iodéOS to {{ famName }}.</b> The two systems store data in ways that don't mix. Back up My data first if you haven't.</span>
+          </div>
+        </sc-if>
+        <div class="grid2">
+          <button type="button" class="choice {{keepCls}} {{keepOff}}" style="align-items: flex-start" onClick="{{ setKeep }}">
+            <span class="col tight grow"><span class="row" style="gap: 8px"><span class="h2">Keep my data</span><sc-if value="{{ canKeep }}" hint-placeholder-val="{{ true }}"><span class="pill ok nodot">Recommended</span></sc-if><sc-if value="{{ mustWipe }}" hint-placeholder-val="{{ false }}"><span class="pill acc nodot">Expert only</span></sc-if></span>
+            <span>{{ keepText }}</span></span>
+          </button>
+          <button type="button" class="choice {{wipeCls}}" style="align-items: flex-start" onClick="{{ setWipe }}">
+            <span class="col tight grow"><span class="h2">Erase everything</span><span>A clean start. Apps, photos, accounts and settings on the phone are removed. You can always choose this.</span></span>
+          </button>
+        </div>
+        <sc-if value="{{ keepRisk }}" hint-placeholder-val="{{ false }}">
+          <div class="note risk">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+            <span><b>Boot-loop risk.</b> The manifest says this switch needs a wipe. Keeping data can leave the phone restarting forever. You would then need Rescue, and the data may be lost anyway.</span>
+          </div>
+        </sc-if>
+        <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button><span class="sp"></span><button type="button" class="btn primary" onClick="{{ next }}">Continue</button></div>
+      </sc-if>
+
+      <!-- 5 · Pre-flight -->
+      <sc-if value="{{ isPreflight }}" hint-placeholder-val="{{ false }}">
+        <div class="card pad0">
+          <div class="list">
+            <div class="li"><span class="dot ok"></span><span class="col tight grow"><span class="h3">Package downloaded and verified</span><span class="xs t4">1.8 GB · sha256 and minisign signature match</span></span><span class="pill ok">OK</span></div>
+            <div class="li"><span class="dot ok"></span><span class="col tight grow"><span class="h3">Free disk space</span><span class="xs t4">212 GB free · this install needs 6 GB</span></span><span class="pill ok">OK</span></div>
+            <div class="li"><span class="dot ok"></span><span class="col tight grow"><span class="h3">Data cable, direct port</span><span class="xs t4">USB port 1-2 on the PC itself · no hub in between</span></span><span class="pill ok">OK</span></div>
+            <div class="li"><span class="dot ok"></span><span class="col tight grow"><span class="h3">Battery level</span><span class="xs t4">78% · at least 50% is needed</span></span><span class="pill ok">OK</span></div>
+            <div class="li"><span class="dot ok"></span><span class="col tight grow"><span class="h3">Sleep and suspend</span><span class="xs t4">Blocked by the toolkit until the install ends</span></span><span class="pill ok">OK</span></div>
+            <div class="li"><label class="chk grow"><input type="checkbox" checked="{{ ackUnplug }}" onChange="{{ toggleUnplug }}"><span><b class="t1">I won't unplug the phone or move the cable</b> until the toolkit says it is done. About 14 minutes.</span></label></div>
+          </div>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button><span class="sp"></span><button type="button" class="btn primary {{preCls}}" onClick="{{ next }}">Review and confirm</button></div>
+      </sc-if>
+
+      <!-- 6 · Review + typed confirmation -->
+      <sc-if value="{{ isConfirm }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2">
+          <div class="card">
+            <span class="cap">Review — what happens to BX3A24071193</span>
+            <div class="row top"><span class="pill info w1">Changes</span><span class="grow">The operating system: iodéOS 7.9 → <b class="t1">{{ pkgName }}</b> · 22 partitions written through SP Flash</span></div>
+            <div class="row top"><span class="pill ok w1">Kept</span><span class="grow">IMEI, serial, MAC addresses and radio calibration · bootloader stays locked</span></div>
+            <div class="row top"><span class="pill {{dataCls}} w1">{{ dataLabel }}</span><span class="grow">{{ dataText }}</span></div>
+            <div class="row top"><span class="pill w1">First</span><span class="grow">Automatic identity backup, then restart into Flash mode</span></div>
+          </div>
+          <div class="card">
+            <span class="cap">Typed confirmation</span>
+            <label class="lbl" for="confirm-input">Type <span class="v">INSTALL</span> to start</label>
+            <input id="confirm-input" class="input {{typedCls}}" value="{{ typed }}" onChange="{{ onTyped }}" placeholder="INSTALL" autocomplete="off" style="font-size: 16px; height: 48px; letter-spacing: 0.08em">
+            <p class="xs t4">After you start, the write can't be cancelled safely. If it is interrupted, the toolkit leads you through recovery.</p>
+            <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button><span class="sp"></span><button type="button" class="btn primary {{goCls}}" onClick="{{ next }}">Install now</button></div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- 7 · Progress -->
+      <sc-if value="{{ isProgress }}" hint-placeholder-val="{{ false }}">
+        <div class="card">
+          <div class="row"><span class="h2 grow">Writing super · partition 11 of 23</span><span class="h2">47%</span></div>
+          <div class="bar" style="height: 10px"><i style="width: 47%"></i></div>
+          <div class="row wrap sm"><span>2.1 of 5.4 GB</span><span class="t4">·</span><span>31.4 MB/s</span><span class="t4">·</span><span>about 7 min left of 14</span><span class="sp"></span><span class="t4">Port <span class="v">/dev/ttyACM0</span> · Flash (Preloader)</span></div>
+        </div>
+        <div class="grid2">
+          <div class="card flat" style="gap: 8px">
+            <span class="cap">Steps</span>
+            <div class="row"><span class="dot ok"></span><span class="grow">Identity backed up and read back</span><span class="xs t4">0:42</span></div>
+            <div class="row"><span class="dot ok"></span><span class="grow">Phone restarted into Flash mode</span><span class="xs t4">0:19</span></div>
+            <div class="row"><span class="spin"></span><span class="grow t1">Write partitions</span><span class="xs t4">11/23</span></div>
+            <div class="row"><span class="dot"></span><span class="grow t4">Read back and compare</span></div>
+            <div class="row"><span class="dot"></span><span class="grow t4">Restart and check first boot</span></div>
+          </div>
+          <div class="card flat" style="gap: 8px">
+            <span class="cap">Partitions</span>
+            <div class="row"><span class="dot ok"></span><span class="grow"><span class="v">boot</span> <span class="v">vendor_boot</span> <span class="v">dtbo</span> + 7 more</span><span class="xs t4">written</span></div>
+            <div class="row"><span class="spin"></span><span class="grow"><span class="v">super</span></span><span class="xs t4">39% · 5.4 GB</span></div>
+            <div class="row"><span class="dot"></span><span class="grow t4"><span class="v">vbmeta</span> <span class="v">tee</span> <span class="v">logo</span> + 9 more</span><span class="xs t4">waiting</span></div>
+            <div class="row"><span class="dot"></span><span class="grow t4"><span class="v">userdata</span></span><span class="xs t4">{{ udNote }}</span></div>
+          </div>
+        </div>
+        <div class="row wrap">
+          <button type="button" class="btn off">Cancel is not safe during a write</button>
+          <sc-if value="{{ expert }}" hint-placeholder-val="{{ false }}"><button type="button" class="btn ghost">Open in vendor tool</button></sc-if>
+          <span class="sp"></span>
+          <button type="button" class="btn s" onClick="{{ fail }}">Prototype: unplug the cable</button>
+          <button type="button" class="btn s" onClick="{{ next }}">Prototype: finish writing</button>
+        </div>
+      </sc-if>
+
+      <!-- 8 · First boot -->
+      <sc-if value="{{ isBoot }}" hint-placeholder-val="{{ false }}">
+        <div class="card" style="align-items: center; text-align: center; padding: 32px; gap: 14px">
+          <div class="phone big"></div>
+          <div class="row" style="gap: 8px"><span class="spin"></span><span class="h2">Waiting for the phone to start</span></div>
+          <div class="bar ind" style="width: 280px"><i></i></div>
+          <p class="sm" style="max-width: 56ch">Read back matched 23/23 partitions. The first start after an install can take up to 5 minutes. You can leave the cable in — it is safe to unplug now if you need to.</p>
+          <button type="button" class="btn s" onClick="{{ next }}">Prototype: phone has started</button>
+        </div>
+      </sc-if>
+
+      <!-- Success -->
+      <sc-if value="{{ isSuccess }}" hint-placeholder-val="{{ false }}">
+        <div class="note ok" style="padding: 18px 20px">
+          <svg class="ic l" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.500l3 3 5-6"/></svg>
+          <div class="col tight"><span class="h2">{{ pkgName }} is installed and running.</span><span>Readback matched · 23/23 partitions. The phone started and reports the build from the package.</span></div>
+        </div>
+        <div class="grid2">
+          <div class="card">
+            <span class="cap">Verification evidence</span>
+            <dl class="kv" style="margin: 0">
+              <span class="k">Readback</span><span class="t1">23/23 partitions matched</span>
+              <span class="k">Installed build</span><span><span class="v">7.10-20261128</span> · equals the package</span>
+              <span class="k">Identity</span><span class="t1">IMEI, serial and MAC unchanged</span>
+              <span class="k">Data</span><span class="t1">{{ dataDone }}</span>
+              <span class="k">Duration</span><span class="t1">13 min 52 s</span>
+            </dl>
+          </div>
+          <div class="card">
+            <span class="cap">Record</span>
+            <p class="sm">Everything the toolkit did is saved in a new folder. Nothing was overwritten.</p>
+            <span class="v" style="white-space: normal; align-self: flex-start">~/BraxDeviceToolkit/records/2026-12-03_0941_install_BX3A24071193/</span>
+            <span class="sp"></span>
+            <div class="row wrap"><a class="btn primary" href="Home.dc.html">Done</a><button type="button" class="btn">Open record folder</button></div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- Failed -->
+      <sc-if value="{{ isFailed }}" hint-placeholder-val="{{ false }}">
+        <div class="note risk" style="padding: 18px 20px">
+          <svg class="ic l" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>
+          <div class="col tight"><span class="h2">The install stopped: the phone left the USB port.</span><span>This happened while writing partition 11 of 23. The phone will not start in this state, but nothing is lost — it can be recovered.</span></div>
+        </div>
+        <div class="grid3">
+          <div class="card flat"><span class="cap">Was changed</span><span>10 partitions were fully written and match the package. <span class="v">super</span> is partly written.</span></div>
+          <div class="card flat"><span class="cap">Was not changed</span><span>Identity and calibration. Your data partition. 12 partitions still hold iodéOS 7.9.</span></div>
+          <div class="card flat"><span class="cap">You have</span><span>Identity backup from 09:41 today. Device image from 30 Nov, verified 23/23.</span></div>
+        </div>
+        <div class="row wrap"><button type="button" class="btn primary" onClick="{{ toRecovery }}">Start recovery</button><a class="btn" href="Logs.dc.html">Collect support bundle</a><span class="sp"></span><span class="xs t4">Error <span class="v">USB_DEVICE_LOST · write@super+0x83400000</span></span></div>
+      </sc-if>
+
+      <!-- Recovery required -->
+      <sc-if value="{{ isRecovery }}" hint-placeholder-val="{{ false }}">
+        <div class="card">
+          <span class="cap">Step 1 · Reconnect</span>
+          <div class="row top"><span class="chip q">1</span><span class="grow">Unplug the cable. Hold <b class="t1">Power</b> for 12 seconds until the screen stays off. Plug the cable into the same direct port. The phone shows nothing — that is expected.</span><span class="row" style="gap: 8px"><span class="spin"></span><span class="sm t4">Looking for Flash mode</span></span></div>
+        </div>
+        <span class="cap">Step 2 · Choose how to recover</span>
+        <div class="grid3">
+          <button type="button" class="choice on" style="align-items: flex-start" onClick="{{ resume }}"><span class="col tight"><span class="row" style="gap: 8px"><span class="h3">Resume the install</span><span class="pill ok nodot">Recommended</span></span><span class="sm">Writes the 13 remaining partitions, then reads everything back. About 9 minutes.</span></span></button>
+          <a class="choice" style="align-items: flex-start" href="Backup.dc.html"><span class="col tight"><span class="h3">Go back to iodéOS 7.9</span><span class="sm">Restores the device image from 30 Nov. About 16 minutes.</span></span></a>
+          <a class="choice" style="align-items: flex-start" href="Logs.dc.html"><span class="col tight"><span class="h3">Get help from Brax</span><span class="sm">Collects a support bundle with this session's log. The lock stays on.</span></span></a>
+        </div>
+        <p class="xs t4">The lock is stored with the record for this serial. It survives an app restart and clears only after a successful read back.</p>
+      </sc-if>
+    </main>
+  </div>
+  <dc-import name="ActivityDrawer" feed="{{ feed }}" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["choose","compat","gate","wipe","preflight","confirm","progress","boot","success","failed","recovery"],"default":"choose"},"expert":{"editor":"boolean","default":false},"offline":{"editor":"boolean","default":false},"prereq":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const order = ['choose', 'compat', 'gate', 'wipe', 'preflight', 'confirm', 'progress', 'boot', 'success'];
+    const step = s.step ?? p.start ?? 'choose';
+    const expert = s.expert ?? p.expert ?? false;
+    const fam = s.fam ?? 'iode';
+    const famNames = { base: 'BaseOS', iode: 'iodéOS', aosp: 'AOSP', ut: 'Ubuntu Touch' };
+    const catalog = {
+      iode: [
+        ['iode710', 'iodéOS 7.10', '28 Nov 2026 · 1.8 GB', 'SP Flash', 'Verified by Brax', 'Verified', 'Update', false],
+        ['iode710ota', 'iodéOS 7.10 · OTA', '28 Nov 2026 · 1.1 GB · needs iodéOS 7.9', 'OTA via recovery', 'Verified by Brax', 'Beta', '', false],
+        ['iode79', 'iodéOS 7.9', '14 Nov 2026 · 1.8 GB', 'SP Flash', 'Verified by Brax', 'Verified', 'Installed', false],
+        ['iode8p', 'iodéOS 8.0 preview', '30 Nov 2026 · 2.0 GB', 'Fastboot', 'Checksum only', 'Experimental', '', true]
+      ],
+      base: [
+        ['base24', 'BaseOS 2.4', '20 Nov 2026 · 1.6 GB', 'SP Flash', 'Verified by Brax', 'Verified', '', false],
+        ['base23', 'BaseOS 2.3', '02 Oct 2026 · 1.6 GB', 'SP Flash', 'Verified by Brax', 'Verified', '', false]
+      ],
+      aosp: [
+        ['aosp15', 'AOSP 15 r12', '09 Nov 2026 · 1.4 GB', 'Fastboot', 'Verified by Brax', 'Beta', '', false],
+        ['aosp16', 'AOSP 16 DP2', '25 Nov 2026 · 1.5 GB', 'Fastboot', 'Unverified', 'Experimental', '', true]
+      ],
+      ut: [
+        ['ut2404', 'Ubuntu Touch 24.04-1.1', '17 Nov 2026 · 1.5 GB', 'Ubuntu Touch system-image', 'Verified by Brax', 'Beta', '', false],
+        ['ut2404sp', 'Ubuntu Touch 24.04-1.1 · full image', '17 Nov 2026 · 1.9 GB', 'SP Flash', 'Verified by Brax', 'Verified', '', false]
+      ]
+    };
+    const sel = s.sel ?? 'iode710';
+    let selPkg = null, selFam = 'iode';
+    Object.keys(catalog).forEach((f) => catalog[f].forEach((k) => { if (k[0] === sel) { selPkg = k; selFam = f; } }));
+    const mustWipe = selFam !== 'iode';
+    const wipe = s.wipe ?? mustWipe;
+    const typed = s.typed ?? '';
+    const prereq = !!p.prereq;
+    const pkgs = catalog[fam].filter((k) => expert || !k[7]).map((k) => ({
+      name: k[0] === sel ? k[1] : k[1], meta: k[2], method: k[3], trust: k[4],
+      trustCls: k[4] === 'Verified by Brax' ? 'ver' : k[4] === 'Checksum only' ? 'info' : 'warn',
+      stat: k[5], statCls: k[5] === 'Verified' ? 'ok' : k[5] === 'Beta' ? 'info' : 'acc',
+      note: k[6], cls: k[0] === sel ? 'on' : '', aria: k[0] === sel ? 'true' : 'false',
+      pick: () => this.setState({ sel: k[0], wipe: undefined })
+    }));
+    const idx = step === 'failed' || step === 'recovery' ? 6 : order.indexOf(step);
+    const labels = ['Choose OS', 'Compatibility', 'Backup', 'Keep or erase data', 'Pre-flight', 'Review and confirm', 'Write and read back', 'First boot'];
+    const steps = labels.map((label, i) => ({
+      n: step === 'success' || i < idx ? '✓ ' + (i + 1) : String(i + 1), label,
+      cls: step === 'success' ? 'done' : i < idx ? 'done' : i === idx ? ((step === 'failed' || step === 'recovery') ? 'bad' : 'on') : ''
+    }));
+    const titles = { choose: 'Choose what to install.', compat: 'Compatibility check.', gate: 'Backup gate.', wipe: 'Keep or erase your data.', preflight: 'Pre-flight checks.', confirm: 'Review and confirm.', progress: 'Installing. Don’t unplug.', boot: 'Checking first boot.', success: 'Installed and verified.', failed: 'Install failed.', recovery: 'Recovery required.' };
+    const go = (st) => () => this.setState({ step: st });
+    const nextStep = order[Math.min(order.indexOf(step) + 1, order.length - 1)];
+    const prevStep = order[Math.max(order.indexOf(step) - 1, 0)];
+    return {
+      themeCls: p.dark ? 'dark' : '', dark: !!p.dark, expert, offline: !!p.offline, prereq,
+      setExpert: (v) => this.setState({ expert: v }),
+      device: step === 'progress' || step === 'failed' || step === 'recovery' ? 'flash' : 'connected',
+      feed: step === 'progress' ? 'busy' : (step === 'failed' || step === 'recovery') ? 'failed' : 'idle',
+      title: titles[step], steps, picked: step !== 'choose',
+      pkgName: selPkg[1], pkgMethod: selPkg[3], famName: famNames[selFam],
+      isChoose: step === 'choose', isCompat: step === 'compat', isGate: step === 'gate', isWipe: step === 'wipe',
+      isPreflight: step === 'preflight', isConfirm: step === 'confirm', isProgress: step === 'progress', isBoot: step === 'boot',
+      isSuccess: step === 'success', isFailed: step === 'failed', isRecovery: step === 'recovery',
+      fams: ['base', 'iode', 'aosp', 'ut'].map((f) => ({ name: famNames[f], cls: f === fam ? 'on' : '', pick: () => this.setState({ fam: f }) })),
+      pkgs, importing: !!s.importing, toggleImport: () => this.setState({ importing: !s.importing }),
+      nextCls: prereq ? 'off' : '',
+      next: go(nextStep), back: go(prevStep), fail: go('failed'), toRecovery: go('recovery'), resume: go('progress'),
+      compatHead: mustWipe ? 'Compatible, with a data wipe.' : 'Compatible with this phone.',
+      compatCls: 'warn', compatPill: '3 pass · 1 warning',
+      profile: mustWipe ? 'brax3-' + selFam + '-switch' : 'brax3-iode-7.x → 7.10',
+      compatWarn: mustWipe ? 'Switching from iodéOS to ' + famNames[selFam] + ' needs a data wipe. You decide in the next steps.' : 'After this update the phone can’t go back to builds older than iodéOS 7.8 (anti-rollback).',
+      mustWipe, canKeep: !mustWipe,
+      keepCls: !wipe ? 'on' : '', wipeCls: wipe ? 'on' : '', keepOff: mustWipe && !expert ? 'off' : '',
+      keepText: mustWipe ? 'Not available for this switch in Standard mode. The manifest requires a wipe.' : 'Your data will be kept. Apps, photos and settings stay as they are. The manifest allows this for iodéOS 7.9 → 7.10.',
+      keepRisk: mustWipe && !wipe,
+      setKeep: () => { if (!mustWipe || expert) this.setState({ wipe: false }); },
+      setWipe: () => this.setState({ wipe: true }),
+      ackUnplug: !!s.ack, toggleUnplug: () => this.setState({ ack: !s.ack }), preCls: s.ack ? '' : 'off',
+      dataCls: wipe ? 'risk' : 'ok', dataLabel: wipe ? 'Erased' : 'Kept',
+      dataText: wipe ? 'Your data: apps, photos, accounts and settings on the phone' : 'Your data: apps, photos, accounts and settings stay on the phone',
+      udNote: wipe ? 'will be erased' : 'kept · not touched',
+      dataDone: wipe ? 'Erased, as you chose' : 'Kept · userdata was not touched',
+      typed, onTyped: (e) => this.setState({ typed: e.target.value }),
+      typedCls: typed === 'INSTALL' ? 'good' : typed ? 'bad' : '',
+      goCls: typed === 'INSTALL' ? '' : 'off'
+    };
+  }
+}
+</script>
+</body>
+</html>

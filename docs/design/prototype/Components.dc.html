@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Component sheet</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.cs{width:1280px;min-height:2900px;padding:40px;display:flex;flex-direction:column;gap:28px}
+.cs-s{display:flex;flex-direction:column;gap:10px}
+.cs-f{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+</style>
+</helmet>
+<div class="bx cs {{themeCls}}">
+  <div class="col tight">
+    <span class="eyebrow">— Brax Device Toolkit / Components</span>
+    <h1 class="h1" style="font-size: 32px">One set of parts. Every screen.</h1>
+    <p class="lede">Kinetika SemiBold for headings, labels and buttons. LFT Etica Mono for everything else. Square buttons and inputs. Pills are the only rounded controls.</p>
+  </div>
+
+  <div class="cs-s">
+    <span class="cap">Device panel + Expert mode indicator — connected · empty · chip only</span>
+    <div class="cs-f"><dc-import name="TopBar" device="connected" expert="{{ yes }}" dark="{{ dark }}" hint-size="100%,133px"></dc-import></div>
+    <div class="cs-f"><dc-import name="TopBar" device="none" dark="{{ dark }}" hint-size="100%,133px"></dc-import></div>
+    <div class="cs-f"><dc-import name="TopBar" device="chip" offline="{{ yes }}" dark="{{ dark }}" hint-size="100%,133px"></dc-import></div>
+  </div>
+
+  <div class="grid2">
+    <div class="cs-s">
+      <span class="cap">Mode badge — plain label first, chip name second</span>
+      <div class="card pad0">
+        <div class="li head"><span class="cap w3">Label</span><span class="cap grow">MediaTek</span><span class="cap grow">Rockchip</span></div>
+        <div class="list sm">
+          <div class="li"><span class="w3"><span class="pill ok">Normal</span></span><span class="grow">ADB</span><span class="grow">ADB</span></div>
+          <div class="li"><span class="w3"><span class="pill info">Recovery</span></span><span class="grow">recovery</span><span class="grow">recovery</span></div>
+          <div class="li"><span class="w3"><span class="pill info">Bootloader</span></span><span class="grow">fastboot</span><span class="grow">U-Boot fastboot / fastbootd</span></div>
+          <div class="li"><span class="w3"><span class="pill ver">Service</span></span><span class="grow">META</span><span class="grow">—</span></div>
+          <div class="li"><span class="w3"><span class="pill acc">Flash</span></span><span class="grow">BROM / Preloader</span><span class="grow">Maskrom / Loader</span></div>
+          <div class="li"><span class="w3"><span class="pill risk">Unresponsive</span></span><span class="grow">—</span><span class="grow">—</span></div>
+        </div>
+      </div>
+      <span class="xs t4">In the panel each badge carries a one-line hint: “Hold Volume down + Power to get here”.</span>
+    </div>
+    <div class="cs-s">
+      <span class="cap">Trust badge — on every file and package</span>
+      <div class="card flat" style="gap: 10px">
+        <div class="row top"><span class="pill ver w3">Verified by Brax</span><span class="grow sm">Valid minisign signature.</span></div>
+        <div class="row top"><span class="pill info w3">Checksum only</span><span class="grow sm">Matches its md5 / sha256 file.</span></div>
+        <div class="row top"><span class="pill warn w3">Unverified</span><span class="grow sm">Unsigned. Allowed after a warning; the choice is logged.</span></div>
+      </div>
+      <span class="cap">Status badge — per operation and device, from the manifest</span>
+      <div class="card flat" style="gap: 10px">
+        <div class="row top"><span class="pill ok w3">Verified</span><span class="grow sm">Tested on hardware.</span></div>
+        <div class="row top"><span class="pill info w3">Beta</span><span class="grow sm">Works, not fully tested.</span></div>
+        <div class="row top"><span class="pill acc w3">Experimental</span><span class="grow sm">Expert mode only.</span></div>
+      </div>
+      <span class="cap">Install method tag</span>
+      <div class="row wrap"><span class="tag">SP Flash</span><span class="tag">Fastboot</span><span class="tag">OTA via recovery</span><span class="tag">Ubuntu Touch system-image</span></div>
+    </div>
+  </div>
+
+  <div class="cs-s">
+    <span class="cap">Risky-write stepper — identity writes, installs, restores, bootloader changes</span>
+    <div class="stepper">
+      <div class="st done"><span class="n">✓ 1</span><span>Detect and confirm device</span></div>
+      <div class="st done"><span class="n">✓ 2</span><span>Back up automatically</span></div>
+      <div class="st done"><span class="n">✓ 3</span><span>Review: changed, kept, erased</span></div>
+      <div class="st on"><span class="n">4</span><span>Typed confirmation</span></div>
+      <div class="st"><span class="n">5</span><span>Write, with progress</span></div>
+      <div class="st"><span class="n">6</span><span>Read back and compare</span></div>
+      <div class="st"><span class="n">7</span><span>Restart and check</span></div>
+      <div class="st"><span class="n">8</span><span>Result</span></div>
+    </div>
+    <div class="stepper">
+      <div class="st done"><span class="n">✓ 1</span><span>Detect and confirm device</span></div>
+      <div class="st done"><span class="n">✓ 2</span><span>Back up automatically</span></div>
+      <div class="st done"><span class="n">✓ 3</span><span>Review: changed, kept, erased</span></div>
+      <div class="st done"><span class="n">✓ 4</span><span>Typed confirmation</span></div>
+      <div class="st bad"><span class="n">5 · stopped</span><span>Write — recovery required</span></div>
+      <div class="st"><span class="n">6</span><span>Read back and compare</span></div>
+      <div class="st"><span class="n">7</span><span>Restart and check</span></div>
+      <div class="st"><span class="n">8</span><span>Result</span></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="cs-s">
+      <span class="cap">Checklist row — OK · Missing · Wrong version · Broken</span>
+      <div class="card pad0"><div class="list">
+        <div class="li"><span class="dot ok"></span><span class="col tight grow"><span class="h3">udev rule for USB vendor 0e8d</span><span class="xs t4">51-brax-mtk.rules · from manifest</span></span><span class="pill ok">OK</span><span class="pill ver">Verified by Brax</span></div>
+        <div class="li"><span class="dot risk"></span><span class="col tight grow"><span class="h3">SP Flash Tool</span><span class="xs t4">Not installed · 62 MB download</span></span><span class="pill risk">Missing</span><button type="button" class="btn s">Fix</button></div>
+        <div class="li"><span class="dot warn"></span><span class="col tight grow"><span class="h3">ADB &amp; fastboot</span><span class="xs t4">Found 28.0.2 · needs 34.0 or newer</span></span><span class="pill warn">Wrong version</span><button type="button" class="btn s">Fix</button></div>
+        <div class="li"><span class="dot risk"></span><span class="col tight grow"><span class="h3">ModemManager ignores the phone</span><span class="xs t4">Rule present but not loaded</span></span><span class="pill risk">Broken</span><button type="button" class="btn s">Fix</button></div>
+      </div></div>
+    </div>
+    <div class="cs-s">
+      <span class="cap">Pre-flight checklist — before every long operation</span>
+      <div class="card pad0"><div class="list">
+        <div class="li"><span class="dot ok"></span><span class="grow h3">Free disk space</span><span class="xs t4">212 GB free · needs 6 GB</span><span class="pill ok">OK</span></div>
+        <div class="li"><span class="dot risk"></span><span class="grow h3">Data cable, direct port</span><span class="xs t4">Connected through a USB hub</span><span class="pill risk">Fix this</span></div>
+        <div class="li"><span class="dot warn"></span><span class="grow h3">Battery level</span><span class="xs t4">41% · needs 50%</span><span class="pill warn">Charge first</span></div>
+        <div class="li"><span class="dot ok"></span><span class="grow h3">Sleep and suspend</span><span class="xs t4">Blocked by the toolkit</span><span class="pill ok">OK</span></div>
+        <div class="li"><label class="chk grow"><input type="checkbox"><span><b class="t1">I won't unplug the phone</b> until the toolkit says it is done.</span></label></div>
+      </div></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="cs-s">
+      <span class="cap">Typed-confirmation dialog</span>
+      <div class="dialog" style="width: auto; box-shadow: var(--sh1)">
+        <span class="eyebrow">— Confirm</span>
+        <h2 class="h2">Install iodéOS 7.10 on BX3A24071193?</h2>
+        <div class="row top"><span class="pill info w1">Changes</span><span class="grow sm">The operating system · 22 partitions</span></div>
+        <div class="row top"><span class="pill ok w1">Kept</span><span class="grow sm">Identity, calibration, your data</span></div>
+        <div class="row top"><span class="pill risk w1">Erased</span><span class="grow sm">Nothing</span></div>
+        <div><label class="lbl" for="cs-typed">Type <span class="v">INSTALL</span> to start</label><input id="cs-typed" class="input {{typedCls}}" value="{{ typed }}" onChange="{{ onTyped }}" placeholder="INSTALL" autocomplete="off"></div>
+        <div class="row" style="justify-content: flex-end"><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn primary {{goCls}}">Install now</button></div>
+      </div>
+    </div>
+    <div class="cs-s">
+      <span class="cap">Warnings get stronger with the risk</span>
+      <div class="note info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/></svg><span><b>1 · Info.</b> The phone restarts into Service mode. The screen stays dark.</span></div>
+      <div class="note warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg><span><b>2 · Warning.</b> This backup came from a different phone. Identity is left out.</span></div>
+      <div class="note legal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.400 8-8 9-4.600-1-8-4-8-9V7z"/><path d="M12 9v4M12 16v.500"/></svg><div class="col" style="gap: 8px"><span><b>3 · Legal acknowledgment.</b> Changing an IMEI to a value not assigned to this phone is illegal in many countries.</span><label class="chk"><input type="checkbox"><span>I am legally allowed to write these values.</span></label></div></div>
+      <div class="note risk"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg><span><b>4 · Typed confirmation.</b> Only for writes that erase or can't be undone. Never for something harmless.</span></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="cs-s">
+      <span class="cap">Progress view — determinate</span>
+      <div class="banner">Don't unplug the phone. Sleep is blocked on this PC.</div>
+      <div class="card">
+        <div class="row"><span class="h2 grow">Writing super · 11 of 23</span><span class="h2">47%</span></div>
+        <div class="bar" style="height: 10px"><i style="width: 47%"></i></div>
+        <div class="row wrap sm"><span>2.1 of 5.4 GB</span><span class="t4">·</span><span>31.4 MB/s</span><span class="t4">·</span><span>about 7 min left</span></div>
+        <div class="row"><button type="button" class="btn off">Cancel is not safe during a write</button></div>
+      </div>
+    </div>
+    <div class="cs-s">
+      <span class="cap">Progress view — indeterminate, long, safe to cancel</span>
+      <div class="card">
+        <div class="row" style="gap: 8px"><span class="spin"></span><span class="h2 grow">Reading device image</span><span class="sm">18 min so far</span></div>
+        <div class="bar ind" style="height: 10px"><i></i></div>
+        <span class="sm">The phone doesn't report a total for this step. Long operations can take 25 minutes or more.</span>
+        <div class="row"><button type="button" class="btn">Cancel — safe, nothing on the phone changes</button></div>
+      </div>
+      <span class="cap">Result with evidence</span>
+      <div class="note ok"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg><span><b>Readback matched · 23/23 partitions.</b> Installed build equals the package.</span></div>
+    </div>
+  </div>
+
+  <div class="cs-s">
+    <span class="cap">Buttons and fields</span>
+    <div class="row wrap">
+      <button type="button" class="btn primary">Primary</button><button type="button" class="btn">Secondary</button><button type="button" class="btn ghost">Ghost →</button><button type="button" class="btn danger">Destructive</button><button type="button" class="btn off">Disabled</button><button type="button" class="btn s">Small</button>
+      <div class="seg"><button type="button" class="on">Stable</button><button type="button">Preview</button></div>
+      <span class="input good" style="width: 190px; display: inline-flex; align-items: center">356938112044178</span><span class="input bad" style="width: 190px; display: inline-flex; align-items: center">356938112044179</span>
+    </div>
+  </div>
+
+  <div class="cs-s">
+    <span class="cap">Activity log drawer — collapsed by default, expands in place</span>
+    <div class="cs-f"><dc-import name="ActivityDrawer" open="{{ yes }}" feed="busy" dark="{{ dark }}" hint-size="100%,220px"></dc-import></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":2900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const typed = s.typed ?? '';
+    return {
+      themeCls: this.props.dark ? 'dark' : '', dark: !!this.props.dark, yes: true,
+      typed, onTyped: (e) => this.setState({ typed: e.target.value }),
+      typedCls: typed === 'INSTALL' ? 'good' : typed ? 'bad' : '', goCls: typed === 'INSTALL' ? '' : 'off'
+    };
+  }
+}
+</script>
+</body>
+</html>

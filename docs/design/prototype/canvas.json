@@ -1,0 +1,73 @@
+{
+ "v": 3,
+ "createdOnFiles": {"v": 1, "at": "2026-12-03T12:00:00Z"},
+ "title": "Brax Device Toolkit",
+ "launch": {"view": "canvas", "page": "proto"},
+ "pages": [
+  {"id": "proto", "name": "Prototype"},
+  {"id": "states", "name": "States"},
+  {"id": "dark", "name": "Dark mode"},
+  {"id": "parts", "name": "Components"}
+ ],
+ "boards": {
+  "Main.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "First run", "page": "proto", "expand": "fill", "is_interactive": true},
+  "Home.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 800, "title": "Home", "page": "proto", "expand": "fill", "is_interactive": true},
+  "PCSetup.dc.html": {"x": 2720, "y": 0, "w": 1280, "h": 800, "title": "PC Setup", "page": "proto", "expand": "fill", "is_interactive": true},
+  "Backup.dc.html": {"x": 4080, "y": 0, "w": 1280, "h": 800, "title": "Backup & Restore", "page": "proto", "expand": "fill", "is_interactive": true},
+  "Install.dc.html": {"x": 5440, "y": 0, "w": 1280, "h": 800, "title": "Install OS", "page": "proto", "expand": "fill", "is_interactive": true},
+  "Rescue.dc.html": {"x": 0, "y": 920, "w": 1280, "h": 800, "title": "Rescue", "page": "proto", "expand": "fill", "is_interactive": true},
+  "Identity.dc.html": {"x": 1360, "y": 920, "w": 1280, "h": 800, "title": "Identity", "page": "proto", "expand": "fill", "is_interactive": true},
+  "Bootloader.dc.html": {"x": 2720, "y": 920, "w": 1280, "h": 800, "title": "Bootloader", "page": "proto", "expand": "fill", "is_interactive": true},
+  "Logs.dc.html": {"x": 4080, "y": 920, "w": 1280, "h": 800, "title": "Logs & Support", "page": "proto", "expand": "fill", "is_interactive": true},
+  "Settings.dc.html": {"x": 5440, "y": 920, "w": 1280, "h": 800, "title": "Settings, About & Updates", "page": "proto", "expand": "fill", "is_interactive": true},
+
+  "S-NoDevice.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "State · No device connected", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-ChipOnly.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 800, "title": "State · Chip ID only — Is this your BraX3?", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-WrongMode.dc.html": {"x": 2720, "y": 0, "w": 1280, "h": 800, "title": "State · Device in the wrong mode", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-Unsupported.dc.html": {"x": 4080, "y": 0, "w": 1280, "h": 800, "title": "State · Unsupported operation", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-MissingPrereq.dc.html": {"x": 5440, "y": 0, "w": 1280, "h": 800, "title": "State · Missing PC prerequisite", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-Progress.dc.html": {"x": 0, "y": 920, "w": 1280, "h": 800, "title": "State · In progress", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-Failed.dc.html": {"x": 1360, "y": 920, "w": 1280, "h": 800, "title": "State · Failed", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-Recovery.dc.html": {"x": 2720, "y": 920, "w": 1280, "h": 800, "title": "State · Recovery required", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-Success.dc.html": {"x": 4080, "y": 920, "w": 1280, "h": 800, "title": "State · Success with evidence", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-Offline.dc.html": {"x": 5440, "y": 920, "w": 1280, "h": 800, "title": "State · Offline, cached catalog", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-Expert.dc.html": {"x": 0, "y": 1840, "w": 1280, "h": 800, "title": "State · Expert mode, same screen", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-IdentityLegal.dc.html": {"x": 1360, "y": 1840, "w": 1280, "h": 800, "title": "State · Expert IMEI write, legal acknowledgment", "page": "states", "expand": "fill", "is_interactive": true},
+  "S-Rockchip.dc.html": {"x": 2720, "y": 1840, "w": 1280, "h": 800, "title": "Example · PC Setup with a Rockchip device", "page": "states", "expand": "fill", "is_interactive": true},
+
+  "D-FirstRun.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "Dark · First run", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Home.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 800, "title": "Dark · Home", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-PCSetup.dc.html": {"x": 2720, "y": 0, "w": 1280, "h": 800, "title": "Dark · PC Setup", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Backup.dc.html": {"x": 4080, "y": 0, "w": 1280, "h": 800, "title": "Dark · Backup & Restore", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Install.dc.html": {"x": 5440, "y": 0, "w": 1280, "h": 800, "title": "Dark · Install OS", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Rescue.dc.html": {"x": 0, "y": 920, "w": 1280, "h": 800, "title": "Dark · Rescue", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Identity.dc.html": {"x": 1360, "y": 920, "w": 1280, "h": 800, "title": "Dark · Identity", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Bootloader.dc.html": {"x": 2720, "y": 920, "w": 1280, "h": 800, "title": "Dark · Bootloader", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Logs.dc.html": {"x": 4080, "y": 920, "w": 1280, "h": 800, "title": "Dark · Logs & Support", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Settings.dc.html": {"x": 5440, "y": 920, "w": 1280, "h": 800, "title": "Dark · Settings", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-NoDevice.dc.html": {"x": 0, "y": 1840, "w": 1280, "h": 800, "title": "Dark · No device", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-WrongMode.dc.html": {"x": 1360, "y": 1840, "w": 1280, "h": 800, "title": "Dark · Wrong mode", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Progress.dc.html": {"x": 2720, "y": 1840, "w": 1280, "h": 800, "title": "Dark · In progress", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Failed.dc.html": {"x": 4080, "y": 1840, "w": 1280, "h": 800, "title": "Dark · Failed", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Recovery.dc.html": {"x": 5440, "y": 1840, "w": 1280, "h": 800, "title": "Dark · Recovery required", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Success.dc.html": {"x": 0, "y": 2760, "w": 1280, "h": 800, "title": "Dark · Success", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Expert.dc.html": {"x": 1360, "y": 2760, "w": 1280, "h": 800, "title": "Dark · Expert mode", "page": "dark", "expand": "fill", "is_interactive": true},
+  "D-Rockchip.dc.html": {"x": 2720, "y": 2760, "w": 1280, "h": 800, "title": "Dark · PC Setup with Rockchip", "page": "dark", "expand": "fill", "is_interactive": true},
+
+  "Components.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 2900, "title": "Component sheet","page": "parts", "is_interactive": true},
+  "D-Components.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 2900, "title": "Component sheet · dark","page": "parts", "is_interactive": true},
+  "TopBar.dc.html": {"x": 2720, "y": 0, "w": 1280, "h": 136, "title": "Header + device panel", "page": "parts", "is_interactive": true},
+  "ActivityDrawer.dc.html": {"x": 2720, "y": 256, "w": 1280, "h": 240, "title": "Activity log drawer", "page": "parts", "is_interactive": true},
+  "SideNav.dc.html": {"x": 2720, "y": 616, "w": 232, "h": 560, "title": "Task sidebar", "page": "parts", "is_interactive": true}
+ },
+ "order": [
+  "Main.dc.html", "Home.dc.html", "PCSetup.dc.html", "Backup.dc.html", "Install.dc.html", "Rescue.dc.html", "Identity.dc.html", "Bootloader.dc.html", "Logs.dc.html", "Settings.dc.html",
+  "S-NoDevice.dc.html", "S-ChipOnly.dc.html", "S-WrongMode.dc.html", "S-Unsupported.dc.html", "S-MissingPrereq.dc.html", "S-Progress.dc.html", "S-Failed.dc.html", "S-Recovery.dc.html", "S-Success.dc.html", "S-Offline.dc.html", "S-Expert.dc.html", "S-IdentityLegal.dc.html", "S-Rockchip.dc.html",
+  "D-FirstRun.dc.html", "D-Home.dc.html", "D-PCSetup.dc.html", "D-Backup.dc.html", "D-Install.dc.html", "D-Rescue.dc.html", "D-Identity.dc.html", "D-Bootloader.dc.html", "D-Logs.dc.html", "D-Settings.dc.html", "D-NoDevice.dc.html", "D-WrongMode.dc.html", "D-Progress.dc.html", "D-Failed.dc.html", "D-Recovery.dc.html", "D-Success.dc.html", "D-Expert.dc.html", "D-Rockchip.dc.html",
+  "Components.dc.html", "D-Components.dc.html", "TopBar.dc.html", "ActivityDrawer.dc.html", "SideNav.dc.html"
+ ],
+ "notes": {},
+ "designSystems": [
+  {"title": "Brax Technologies Design System", "namespace": "brax", "artifact": "https://claude.ai/code/artifact/b145440e-4a3d-4779-8518-d0e178b63452", "version": "1796285933-3d07", "copiedAt": "2026-12-03T12:00:00Z"}
+ ]
+}

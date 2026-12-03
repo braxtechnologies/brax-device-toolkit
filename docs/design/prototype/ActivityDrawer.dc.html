@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Activity log drawer</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ad{background:var(--surface);border-top:1px solid var(--line)}
+.ad-b{appearance:none;width:100%;border:0;background:transparent;color:var(--t3);font:inherit;font-size:12px;display:flex;align-items:center;gap:12px;height:36px;padding:0 16px;cursor:pointer;text-align:left}
+.ad-b:hover{background:var(--inset)}
+.ad-l{padding:4px 16px 14px;max-height:168px;overflow-y:auto;border-top:1px solid var(--line)}
+</style>
+</helmet>
+<div class="bx ad {{themeCls}}">
+  <button type="button" class="ad-b" onClick="{{ toggle }}" aria-expanded="{{ openAria }}">
+    <span class="dot {{dotCls}}"></span>
+    <span class="cap" style="color: var(--t2)">Activity</span>
+    <span class="grow" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span class="t4">{{ lastTs }}</span> {{ lastMsg }}</span>
+    <span class="xs t4">Session log · <span class="v">~/BraxDeviceToolkit/logs/2026-12-03_0912</span></span>
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ chevron }}"/></svg>
+  </button>
+  <sc-if value="{{ open }}" hint-placeholder-val="{{ false }}">
+    <div class="ad-l">
+      <pre class="log"><sc-for list="{{ lines }}" as="ln" hint-placeholder-count="6"><span class="ts">{{ ln.ts }}</span>  <span class="{{ln.cls}}">{{ ln.msg }}</span>
+</sc-for></pre>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"open":{"editor":"boolean","default":false},"feed":{"editor":"enum","options":["idle","busy","failed"],"default":"idle"},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":240}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const open = s.open ?? p.open ?? false;
+    const feed = p.feed ?? 'idle';
+    const lines = [
+      { ts: '09:12:04', msg: 'Manifest 2026.11.3 fetched from download.os-source.co — minisign signature valid', cls: 'okc' },
+      { ts: '09:12:05', msg: 'PC check: udev rule 0e8d ok · dialout ok · ModemManager ignore ok · platform-tools 35.0.2 ok', cls: '' },
+      { ts: '09:12:31', msg: 'USB attach 0e8d:201c on port 1-2 (direct) — ADB device BX3A24071193', cls: '' },
+      { ts: '09:12:32', msg: 'Read device info: BraX3 · iodéOS 7.9-20261114 · bootloader locked · battery 78%', cls: '' },
+      { ts: '09:12:33', msg: 'Backup index: device image 2026-11-30 verified 23/23 partitions for BX3A24071193', cls: 'okc' }
+    ];
+    if (feed === 'busy') {
+      lines.push({ ts: '09:41:10', msg: 'Identity backup written and read back — nvdata, nvram, proinfo, protect1, protect2', cls: 'okc' });
+      lines.push({ ts: '09:41:52', msg: 'Phone restarted into Flash (Preloader) on /dev/ttyACM0', cls: '' });
+      lines.push({ ts: '09:47:18', msg: 'Writing super 11/23 · 2.1 GB of 5.4 GB · 31.4 MB/s', cls: '' });
+    }
+    if (feed === 'failed') {
+      lines.push({ ts: '09:41:52', msg: 'Phone restarted into Flash (Preloader) on /dev/ttyACM0', cls: '' });
+      lines.push({ ts: '09:47:18', msg: 'Writing super 11/23 · 2.1 GB of 5.4 GB', cls: '' });
+      lines.push({ ts: '09:47:40', msg: 'USB device left the bus during write (port 1-2) — operation stopped', cls: 'rc' });
+      lines.push({ ts: '09:47:40', msg: 'Install OS locked: recovery required for BX3A24071193', cls: 'wc' });
+    }
+    const last = lines[lines.length - 1];
+    return {
+      themeCls: p.dark ? 'dark' : '',
+      open, openAria: open ? 'true' : 'false',
+      toggle: () => this.setState({ open: !open }),
+      lines, lastTs: last.ts, lastMsg: last.msg,
+      dotCls: feed === 'failed' ? 'risk' : feed === 'busy' ? 'acc' : 'ok',
+      chevron: open ? 'M6 9l6 6 6-6' : 'M6 15l6-6 6 6'
+    };
+  }
+}
+</script>
+</body>
+</html>

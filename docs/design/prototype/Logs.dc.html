@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Logs and Support</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+  <dc-import name="TopBar" expert="{{ expert }}" dark="{{ dark }}" on-expert="{{ setExpert }}" hint-size="100%,133px"></dc-import>
+  <div class="body">
+    <div class="side-slot"><dc-import name="SideNav" active="logs" expert="{{ expert }}" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+    <main class="main">
+      <div class="row top wrap">
+        <div class="col tight grow">
+          <span class="eyebrow">— Logs &amp; Support</span>
+          <h1 class="h1">{{ title }}</h1>
+        </div>
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" class="{{bunCls}}" onClick="{{ toBundle }}">Support bundle</button>
+          <button type="button" class="{{actCls}}" onClick="{{ toActivity }}">App activity</button>
+        </div>
+      </div>
+
+      <sc-if value="{{ isActivity }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2" style="grid-template-columns: minmax(0, 1fr) minmax(0, 2fr)">
+          <div class="card pad0">
+            <div class="li head"><span class="cap">Sessions</span></div>
+            <div class="list">
+              <div class="li" style="background: var(--acc-tint)"><span class="col tight grow"><span class="h3">Today, 09:12</span><span class="xs t4">Install iodéOS 7.10 · identity restore</span></span><span class="pill ok">OK</span></div>
+              <div class="li"><span class="col tight grow"><span class="h3">30 Nov, 17:58</span><span class="xs t4">Identity + device image backup</span></span><span class="pill ok">OK</span></div>
+              <div class="li"><span class="col tight grow"><span class="h3">12 Nov, 10:02</span><span class="xs t4">My data backup</span></span><span class="pill ok">OK</span></div>
+              <div class="li"><span class="col tight grow"><span class="h3">02 Nov, 21:05</span><span class="xs t4">Device image backup · stopped</span></span><span class="pill risk">Failed</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="row"><span class="cap grow">What the toolkit did · today</span><button type="button" class="btn ghost s">Open folder</button></div>
+            <pre class="log"><span class="ts">09:12:04</span>  <span class="okc">Manifest 2026.11.3 fetched — minisign signature valid</span>
+<span class="ts">09:12:31</span>  ADB device BX3A24071193 on port 1-2 (direct)
+<span class="ts">09:40:02</span>  Package brax3-iode-7.10-spflash.zip — sha256 ok, signature ok
+<span class="ts">09:41:10</span>  <span class="okc">Identity backup written and read back (5 partitions)</span>
+<span class="ts">09:41:52</span>  Restart into Flash (Preloader) on /dev/ttyACM0
+<span class="ts">09:42:07</span>  Write 22 partitions via SP Flash engine
+<span class="ts">09:53:31</span>  <span class="okc">Read back matched 23/23 partitions</span>
+<span class="ts">09:55:44</span>  <span class="okc">First boot ok — build 7.10-20261128 equals package</span>
+<span class="ts">10:06:12</span>  <span class="wc">Expert mode turned on — risk notice acknowledged</span></pre>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isIdle }}" hint-placeholder-val="{{ true }}">
+        <div class="grid2">
+          <div class="card">
+            <h2 class="h2">Collect a support bundle</h2>
+            <p>One click gathers what Brax support needs to see. You review it before anything is saved. Nothing is uploaded — the bundle is a file you choose to send.</p>
+            <div class="row wrap"><span class="tag">logcat</span><span class="tag">kernel log</span><span class="tag">last crash log</span><span class="tag">bugreport</span><span class="tag">device info</span><span class="tag">toolkit session</span></div>
+            <span class="sp"></span>
+            <div class="row"><button type="button" class="btn primary" onClick="{{ collect }}">Collect support bundle</button><span class="xs t4">About 3 minutes · phone stays usable</span></div>
+          </div>
+          <div class="card flat">
+            <span class="cap">Works in any state</span>
+            <div class="row"><span class="dot ok"></span><span class="grow">Normal mode: everything in the list</span></div>
+            <div class="row"><span class="dot warn"></span><span class="grow">Recovery or Bootloader: device info and toolkit session</span></div>
+            <div class="row"><span class="dot warn"></span><span class="grow">Flash mode or no phone: probe result and toolkit session</span></div>
+            <p class="xs t4">Earlier bundles are kept under <span class="v">~/BraxDeviceToolkit/support/</span></p>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isCollecting }}" hint-placeholder-val="{{ false }}">
+        <div class="card">
+          <div class="row"><span class="h2 grow">Collecting bugreport · 4 of 6</span><span class="h2">58%</span></div>
+          <div class="bar" style="height: 10px"><i style="width: 58%"></i></div>
+          <div class="row"><span class="dot ok"></span><span class="grow">Device info · logcat · kernel log</span><span class="xs t4">done</span></div>
+          <div class="row"><span class="spin"></span><span class="grow t1">Bugreport — the phone decides how long this takes</span><span class="xs t4">usually 2 min</span></div>
+          <div class="row"><span class="dot"></span><span class="grow t4">Last crash log · toolkit session</span></div>
+          <div class="row"><button type="button" class="btn" onClick="{{ toIdle }}">Cancel — safe, nothing is saved</button><span class="sp"></span><button type="button" class="btn s" onClick="{{ review }}">Prototype: finish collecting</button></div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isReview }}" hint-placeholder-val="{{ false }}">
+        <p class="lede">Nothing is saved yet. Untick anything you would rather not share. Support can still help with less — it may take longer.</p>
+        <div class="card pad0">
+          <div class="li head"><span class="cap grow">Include</span><span class="cap w3" style="width: 380px">Personal data inside</span><span class="cap w1">Size</span></div>
+          <div class="list">
+            <sc-for list="{{ items }}" as="it" hint-placeholder-count="6">
+              <div class="li">
+                <label class="chk grow"><input type="checkbox" checked="{{ it.on }}" onChange="{{ it.toggle }}"><span><b class="t1">{{ it.name }}</b><br><span class="xs t4">{{ it.what }}</span></span></label>
+                <span class="row" style="width: 380px; flex: none; gap: 8px"><span class="pill {{it.cls}}">{{ it.level }}</span><span class="xs">{{ it.personal }}</span></span>
+                <span class="w1">{{ it.size }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+        <div class="row wrap">
+          <label class="chk"><input type="checkbox" checked="{{ mask }}" onChange="{{ toggleMask }}"><span>Mask IMEI and serial except the last 4 characters</span></label>
+          <span class="sp"></span>
+          <span class="sm t1">{{ summary }}</span>
+          <button type="button" class="btn ghost" onClick="{{ toIdle }}">Discard</button>
+          <button type="button" class="btn primary {{saveCls}}" onClick="{{ save }}">Save bundle</button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isSaved }}" hint-placeholder-val="{{ false }}">
+        <div class="note ok" style="padding: 18px 20px">
+          <svg class="ic l" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.500l3 3 5-6"/></svg>
+          <div class="col tight"><span class="h2">Bundle saved. Nothing was uploaded.</span><span>{{ summary }} · sha256 <span class="v">41c09e7a…5d2f</span></span></div>
+        </div>
+        <div class="grid2">
+          <div class="card">
+            <span class="cap">The file</span>
+            <span class="v" style="white-space: normal; align-self: flex-start">~/BraxDeviceToolkit/support/2026-12-03_1014_BX3A24071193.zip</span>
+            <div class="row wrap"><button type="button" class="btn">Show in file manager</button><button type="button" class="btn ghost">Copy path</button></div>
+          </div>
+          <div class="card">
+            <span class="cap">Send it to Brax — when you decide to</span>
+            <p class="sm">Open a ticket and attach the file yourself. The toolkit never sends it for you.</p>
+            <div class="row wrap"><a class="btn primary" href="https://braxtech.net">Open Brax support</a><button type="button" class="btn ghost" onClick="{{ toIdle }}">Collect another</button></div>
+          </div>
+        </div>
+      </sc-if>
+    </main>
+  </div>
+  <dc-import name="ActivityDrawer" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["idle","collecting","review","saved","activity"],"default":"idle"},"expert":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const step = s.step ?? p.start ?? 'idle';
+    const off = s.off || {};
+    const mask = s.mask ?? true;
+    const base = [
+      ['info', 'Device info', 'Model, build, partition table, bootloader state', 'Low', 'ok', 'Serial and IMEI', 0.1],
+      ['session', 'Toolkit session', 'What the toolkit did today, with ports and errors', 'Low', 'ok', 'Serial, your PC user name in paths', 0.2],
+      ['kernel', 'Kernel log', 'Hardware and driver messages since the last start', 'Low', 'ok', 'MAC addresses', 0.6],
+      ['crash', 'Last crash log', 'Why the phone last restarted by itself', 'Low', 'ok', 'Usually none', 0.3],
+      ['logcat', 'logcat', 'System and app messages from the last hours', 'Medium', 'warn', 'App names, Wi-Fi network names, account names', 4.8],
+      ['bugreport', 'Bugreport', 'A full system snapshot made by Android', 'High', 'risk', 'Installed apps, accounts, recent notifications', 21.4]
+    ];
+    let total = 0, n = 0;
+    const items = base.map(([id, name, what, level, cls, personal, mb]) => {
+      const on = !off[id];
+      if (on) { total += mb; n += 1; }
+      return { name, what, level, cls, personal, size: mb.toFixed(1) + ' MB', on, toggle: () => this.setState({ off: { ...off, [id]: on } }) };
+    });
+    const go = (st) => () => this.setState({ step: st });
+    const titles = { idle: 'Everything support needs. Nothing they don’t.', collecting: 'Collecting from the phone.', review: 'Review before saving.', saved: 'Saved on this PC.', activity: 'What the toolkit did.' };
+    return {
+      themeCls: p.dark ? 'dark' : '', dark: !!p.dark,
+      expert: s.expert ?? p.expert ?? false,
+      setExpert: (v) => this.setState({ expert: v }),
+      title: titles[step],
+      isIdle: step === 'idle', isCollecting: step === 'collecting', isReview: step === 'review', isSaved: step === 'saved', isActivity: step === 'activity',
+      bunCls: step === 'activity' ? '' : 'on', actCls: step === 'activity' ? 'on' : '',
+      toBundle: go('idle'), toActivity: go('activity'), toIdle: go('idle'),
+      collect: go('collecting'), review: go('review'), save: go('saved'),
+      items, mask, toggleMask: () => this.setState({ mask: !mask }),
+      summary: n + ' of 6 items · ' + total.toFixed(1) + ' MB' + (mask ? ' · identifiers masked' : ''),
+      saveCls: n ? '' : 'off'
+    };
+  }
+}
+</script>
+</body>
+</html>

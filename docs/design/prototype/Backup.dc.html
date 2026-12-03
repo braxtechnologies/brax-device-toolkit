@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backup and Restore</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+  <dc-import name="TopBar" expert="{{ expert }}" dark="{{ dark }}" on-expert="{{ setExpert }}" hint-size="100%,133px"></dc-import>
+  <div class="body">
+    <div class="side-slot"><dc-import name="SideNav" active="backup" expert="{{ expert }}" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+    <main class="main">
+      <div class="row top wrap">
+        <div class="col tight grow">
+          <span class="eyebrow">— Backup &amp; Restore</span>
+          <h1 class="h1">Three levels. Each one restores on its own.</h1>
+        </div>
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" class="{{ovCls}}" onClick="{{ toOverview }}">Backups</button>
+          <button type="button" class="{{hiCls}}" onClick="{{ toHistory }}">History</button>
+          <button type="button" class="{{reCls}}" onClick="{{ toRestore }}">Restore</button>
+        </div>
+      </div>
+
+      <sc-if value="{{ isOverview }}" hint-placeholder-val="{{ true }}">
+        <div class="grid3">
+          <div class="card">
+            <div class="row"><span class="cap grow">Level 1</span><span class="pill ok">Verified</span></div>
+            <h2 class="h2">Identity</h2>
+            <p class="sm">IMEI, serial, Bluetooth and Wi-Fi MAC, radio calibration. Small and fast. Taken automatically before any operation that could affect it.</p>
+            <dl class="kv sm" style="margin: 0"><span class="k">Last</span><span class="t1">30 Nov 2026, 18:02 · automatic</span><span class="k">Size</span><span class="t1">41 MB · 5 partitions</span></dl>
+            <span class="sp"></span>
+            <div class="row"><button type="button" class="btn s">Back up now</button><a class="btn ghost s" href="Identity.dc.html">Restore →</a></div>
+          </div>
+          <div class="card">
+            <div class="row"><span class="cap grow">Level 2</span><span class="pill ok">Verified</span></div>
+            <h2 class="h2">Device image</h2>
+            <p class="sm">Every partition except your data, read through the Flash connection. Checksums are computed on the phone and compared with the copy on this PC. Restores a phone that no longer starts.</p>
+            <dl class="kv sm" style="margin: 0"><span class="k">Last</span><span class="t1">30 Nov 2026, 18:31 · 3 days ago</span><span class="k">Size</span><span class="t1">7.8 GB · 23/23 matched</span><span class="k">Linked to</span><span><span class="v">BX3A24071193</span></span></dl>
+            <span class="sp"></span>
+            <div class="row"><button type="button" class="btn s">Back up now · about 25 min</button><button type="button" class="btn ghost s" onClick="{{ toRestore }}">Restore →</button></div>
+          </div>
+          <div class="card {{dataSel}}">
+            <div class="row"><span class="cap grow">Level 3</span><span class="pill {{dataPillCls}}">{{ dataPill }}</span></div>
+            <h2 class="h2">My data</h2>
+            <p class="sm">Photos, downloads, documents and shared storage, copied file by file over ADB, plus a list of installed apps. Restores to any BraX3.</p>
+            <sc-if value="{{ dataIdle }}" hint-placeholder-val="{{ true }}">
+              <label class="chk sm"><input type="checkbox"><span>Also save app packages (APKs) · adds about 3.1 GB</span></label>
+              <sc-if value="{{ expert }}" hint-placeholder-val="{{ false }}">
+                <div class="inset sm"><span class="pill acc nodot" style="margin-bottom: 6px">Expert</span><label class="chk"><input type="checkbox"><span>Raw userdata image instead · 118 GB · <b class="t1">restores only to this exact phone with the same OS build</b></span></label></div>
+              </sc-if>
+              <span class="sp"></span>
+              <div class="row"><button type="button" class="btn primary s" onClick="{{ startData }}">Back up now · about 12 min</button></div>
+            </sc-if>
+            <sc-if value="{{ dataRunning }}" hint-placeholder-val="{{ false }}">
+              <div class="col" style="gap: 6px">
+                <div class="row"><span class="h3 grow">Copying DCIM/Camera</span><span class="t1">42%</span></div>
+                <div class="bar"><i style="width: 42%"></i></div>
+                <span class="xs t4">3.9 of 9.4 GB · 2,114 of 5,870 files · 21 MB/s · about 7 min left</span>
+              </div>
+              <span class="sp"></span>
+              <div class="row"><button type="button" class="btn s" onClick="{{ finishData }}">Prototype: finish</button><button type="button" class="btn ghost s" onClick="{{ cancelData }}">Cancel — safe, nothing on the phone changes</button></div>
+            </sc-if>
+            <sc-if value="{{ dataDone }}" hint-placeholder-val="{{ false }}">
+              <dl class="kv sm" style="margin: 0"><span class="k">Last</span><span class="t1">Today, 09:58</span><span class="k">Size</span><span class="t1">9.4 GB · 5,870 files</span><span class="k">Check</span><span class="t1">5,870/5,870 checksums matched</span></dl>
+              <span class="sp"></span>
+              <div class="row"><button type="button" class="btn s" onClick="{{ startData }}">Back up again</button><button type="button" class="btn ghost s">Open folder</button></div>
+            </sc-if>
+          </div>
+        </div>
+        <p class="sm t4">Backups are write-once: each run gets its own timestamped folder under <span class="v">~/BraxDeviceToolkit/backups/</span> and is never overwritten.</p>
+      </sc-if>
+
+      <sc-if value="{{ isHistory }}" hint-placeholder-val="{{ false }}">
+        <div class="card pad0">
+          <div class="li head"><span class="cap w2">Date</span><span class="cap grow">Type · device</span><span class="cap w1">Size</span><span class="cap w3">Verification</span><span class="w2"></span></div>
+          <div class="list">
+            <sc-for list="{{ history }}" as="h" hint-placeholder-count="6">
+              <div class="li">
+                <span class="w2 t1">{{ h.date }}</span>
+                <span class="col tight grow"><span class="h3">{{ h.type }}</span><span class="xs t4">{{ h.dev }} · <span class="v">{{ h.serial }}</span></span></span>
+                <span class="w1">{{ h.size }}</span>
+                <span class="w3"><span class="pill {{h.cls}}">{{ h.check }}</span></span>
+                <span class="w2"><button type="button" class="btn ghost s">Open folder</button></span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isRestore }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2">
+          <div class="col">
+            <div class="card">
+              <span class="cap">Restore from</span>
+              <div class="row"><span class="chip q"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM4 7l2-3h12l2 3"/></svg></span><span class="col tight grow"><span class="h3">Device image · 30 Nov 2026, 18:31</span><span class="xs">From <span class="v">BX3A24071193</span> · iodéOS 7.9 · 7.8 GB</span></span><span class="pill ok">Verified</span></div>
+              <span class="cap">Restore to</span>
+              <div class="seg" role="group" aria-label="Target phone" style="align-self: flex-start">
+                <button type="button" class="{{sameCls}}" onClick="{{ setSame }}">The phone it came from</button>
+                <button type="button" class="{{otherCls}}" onClick="{{ setOther }}">Another BraX3</button>
+              </div>
+              <div class="row"><div class="phone" style="transform: scale(0.7); margin: -8px -4px"></div><span class="col tight grow"><span class="h3">BraX3 · connected</span><span class="xs">Serial <span class="v">{{ targetSerial }}</span></span></span><span class="pill {{matchCls}}">{{ matchLabel }}</span></div>
+            </div>
+            <sc-if value="{{ mismatch }}" hint-placeholder-val="{{ false }}">
+              <div class="note warn">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+                <span><b>This backup came from a different phone.</b> A backup can be restored to any BraX3. Identity and radio calibration are left out by default, so this phone keeps its own IMEI, serial and MAC addresses.</span>
+              </div>
+              <label class="chk"><input type="checkbox" checked="{{ copyId }}" onChange="{{ toggleCopy }}"><span>Also copy identity &amp; calibration from the backup</span></label>
+              <sc-if value="{{ copyId }}" hint-placeholder-val="{{ false }}">
+                <div class="note legal">
+                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.400 8-8 9-4.600-1-8-4-8-9V7z"/><path d="M12 9v4M12 16v.5"/></svg>
+                  <div class="col" style="gap: 8px"><span><b>Legal notice.</b> Changing an IMEI to a value not assigned to this phone is illegal in many countries. Use your own IMEIs from your backups.</span>
+                  <label class="chk"><input type="checkbox" checked="{{ legal }}" onChange="{{ toggleLegal }}"><span>I own both phones and I am allowed to do this where I live.</span></label></div>
+                </div>
+              </sc-if>
+            </sc-if>
+          </div>
+          <div class="card">
+            <span class="cap">Review — before anything is written</span>
+            <div class="col" style="gap: 8px">
+              <div class="row top"><span class="pill ok w2">Restored</span><span class="grow">22 system partitions: boot, vendor_boot, dtbo, vbmeta, super, tee, lk, logo and others</span></div>
+              <div class="row top"><span class="pill {{idCls}} w2">{{ idLabel }}</span><span class="grow">Identity &amp; calibration: nvdata, nvram, proinfo, protect1, protect2 — {{ idWhy }}</span></div>
+              <div class="row top"><span class="pill w2">Kept</span><span class="grow">Your data partition is not part of a device image and is not touched</span></div>
+              <div class="row top"><span class="pill info w2">First</span><span class="grow">A fresh identity backup of the connected phone is taken automatically</span></div>
+            </div>
+            <hr class="hr">
+            <span class="xs t4">Next: pre-flight checks, a typed confirmation, then write, read back and compare — the same steps as every risky write.</span>
+            <div class="row"><a class="btn primary {{goCls}}" href="S-Progress.dc.html">Continue to pre-flight</a><button type="button" class="btn ghost" onClick="{{ toOverview }}">Cancel</button></div>
+          </div>
+        </div>
+      </sc-if>
+    </main>
+  </div>
+  <dc-import name="ActivityDrawer" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"view":{"editor":"enum","options":["overview","history","restore"],"default":"overview"},"expert":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const view = s.view ?? p.view ?? 'overview';
+    const data = s.data ?? 'idle';
+    const other = !!s.other;
+    const copyId = other && !!s.copyId;
+    const legal = !!s.legal;
+    return {
+      themeCls: p.dark ? 'dark' : '', dark: !!p.dark,
+      expert: s.expert ?? p.expert ?? false,
+      setExpert: (v) => this.setState({ expert: v }),
+      isOverview: view === 'overview', isHistory: view === 'history', isRestore: view === 'restore',
+      ovCls: view === 'overview' ? 'on' : '', hiCls: view === 'history' ? 'on' : '', reCls: view === 'restore' ? 'on' : '',
+      toOverview: () => this.setState({ view: 'overview' }),
+      toHistory: () => this.setState({ view: 'history' }),
+      toRestore: () => this.setState({ view: 'restore' }),
+      dataIdle: data === 'idle', dataRunning: data === 'running', dataDone: data === 'done',
+      dataSel: data === 'running' ? 'sel' : '',
+      dataPill: data === 'done' ? 'Verified' : data === 'running' ? 'In progress' : 'Not backed up',
+      dataPillCls: data === 'done' ? 'ok' : data === 'running' ? 'acc' : 'warn',
+      startData: () => this.setState({ data: 'running' }),
+      finishData: () => this.setState({ data: 'done' }),
+      cancelData: () => this.setState({ data: 'idle' }),
+      sameCls: other ? '' : 'on', otherCls: other ? 'on' : '',
+      setSame: () => this.setState({ other: false, copyId: false, legal: false }),
+      setOther: () => this.setState({ other: true }),
+      mismatch: other, targetSerial: other ? 'BX3A24080417' : 'BX3A24071193',
+      matchCls: other ? 'warn' : 'ok', matchLabel: other ? 'Serial differs' : 'Serial matches',
+      copyId, legal,
+      toggleCopy: () => this.setState({ copyId: !s.copyId, legal: false }),
+      toggleLegal: () => this.setState({ legal: !legal }),
+      idCls: !other || copyId ? 'ok' : '', idLabel: !other || copyId ? 'Restored' : 'Skipped',
+      idWhy: !other ? 'these are this phone’s own records' : copyId ? 'copied because you opted in' : 'left out because the serial differs',
+      goCls: copyId && !legal ? 'off' : '',
+      history: [
+        { date: '30 Nov, 18:31', type: 'Device image', dev: 'BraX3 · iodéOS 7.9', serial: 'BX3A24071193', size: '7.8 GB', check: '23/23 matched', cls: 'ok' },
+        { date: '30 Nov, 18:02', type: 'Identity · automatic', dev: 'BraX3 · iodéOS 7.9', serial: 'BX3A24071193', size: '41 MB', check: 'Read back matched', cls: 'ok' },
+        { date: '12 Nov, 10:14', type: 'My data · files + app list', dev: 'BraX3 · iodéOS 7.8', serial: 'BX3A24071193', size: '8.7 GB', check: '5,412 files matched', cls: 'ok' },
+        { date: '02 Nov, 21:40', type: 'Device image', dev: 'BraX3 · Ubuntu Touch', serial: 'BX3A24080417', size: '6.9 GB', check: '23/23 matched', cls: 'ok' },
+        { date: '02 Nov, 21:12', type: 'Device image · stopped', dev: 'BraX3 · Ubuntu Touch', serial: 'BX3A24080417', size: '2.2 GB', check: 'Incomplete · 7/23', cls: 'risk' },
+        { date: '19 Oct, 08:55', type: 'Identity · before IMEI restore', dev: 'BraX3 · BaseOS 2.3', serial: 'BX3A24071193', size: '41 MB', check: 'Read back matched', cls: 'ok' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

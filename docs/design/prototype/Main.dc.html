@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>First run</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.fr{flex:1;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:0}
+.fr-l{padding:56px 64px;display:flex;flex-direction:column;gap:20px;justify-content:center;background:var(--surface)}
+.fr-r{background:#171717;color:#F3F4F7;padding:56px 56px;display:flex;flex-direction:column;gap:22px;justify-content:center}
+@media (max-width:820px){.fr{grid-template-columns:minmax(0,1fr)}.fr-l,.fr-r{padding:32px 24px}}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+
+  <sc-if value="{{ isWelcome }}" hint-placeholder-val="{{ true }}">
+    <div class="fr">
+      <div class="fr-l">
+        <span style="font-family: var(--display); font-weight: 600; font-size: 34px; letter-spacing: -0.02em; color: var(--t1); line-height: 1">brax</span>
+        <span class="eyebrow">— Device Toolkit</span>
+        <h1 class="h1" style="font-size: 40px; line-height: 1.08; letter-spacing: -0.02em">Your phone. Your tools.</h1>
+        <p class="lede">Back up, update, reinstall or rescue your BraX3 from this PC. Every download is signed by Brax. Every write is backed up first, then read back and compared.</p>
+        <p class="sm t4" style="font-size: 13px">No account. No telemetry. Records stay on this PC under <span class="v">~/BraxDeviceToolkit/</span></p>
+        <div class="row wrap" style="margin-top: 8px">
+          <button type="button" class="btn primary" style="height: 48px; padding: 0 24px" onClick="{{ toSetup }}">Set up this PC</button>
+          <a class="btn ghost" href="Home.dc.html">Skip for now →</a>
+        </div>
+      </div>
+      <div class="fr-r">
+        <span class="cap" style="color: #B9BCC4">Three steps, about five minutes</span>
+        <div class="row top"><span class="chip">1</span><div class="col tight"><span style="font-family: var(--display); font-weight: 600; font-size: 16px">Check this PC</span><span style="color: #B9BCC4">Drivers, USB rules and flashing tools — found, verified, or fixed with one click.</span></div></div>
+        <div class="row top"><span class="chip">2</span><div class="col tight"><span style="font-family: var(--display); font-weight: 600; font-size: 16px">Connect your phone</span><span style="color: #B9BCC4">Plug it in with a data cable. The toolkit works out which phone it is and what state it is in.</span></div></div>
+        <div class="row top"><span class="chip">3</span><div class="col tight"><span style="font-family: var(--display); font-weight: 600; font-size: 16px">Protect it</span><span style="color: #B9BCC4">Take a first verified backup, so anything that goes wrong later can be put right.</span></div></div>
+        <span class="xs" style="color: #9498A3; letter-spacing: 0.01em; font-size: 13px; margin-top: 12px">Empowering people, not just devices.</span>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ inChrome }}" hint-placeholder-val="{{ false }}">
+    <dc-import name="TopBar" device="{{ device }}" dark="{{ dark }}" hint-size="100%,133px"></dc-import>
+    <div class="body">
+      <div class="side-slot"><dc-import name="SideNav" active="pcsetup" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+      <main class="main">
+        <div class="row">
+          <span class="pill {{s1Cls}} nodot">1 · Check this PC</span>
+          <span class="pill {{s2Cls}} nodot">2 · Connect your phone</span>
+          <span class="pill nodot">3 · Protect it</span>
+        </div>
+
+        <sc-if value="{{ isSetup }}" hint-placeholder-val="{{ false }}">
+          <div class="row top wrap">
+            <div class="col tight grow">
+              <h1 class="h1">Check this PC</h1>
+              <p class="lede">Linux needs a few things before it can talk to a BraX3. The list comes from the signed device manifest — nothing else is installed.</p>
+            </div>
+            <button type="button" class="btn" onClick="{{ recheck }}">Check everything</button>
+            <button type="button" class="btn primary {{fixCls}}" onClick="{{ fixAll }}">Fix all · 4 items</button>
+          </div>
+          <div class="card pad0">
+            <div class="list">
+              <sc-for list="{{ rows }}" as="r" hint-placeholder-count="5">
+                <div class="li">
+                  <span class="dot {{r.dot}}"></span>
+                  <span class="col tight grow"><span class="h3">{{ r.name }}</span><span class="xs t4">{{ r.detail }}</span></span>
+                  <span class="pill {{r.cls}} w2">{{ r.status }}</span>
+                  <span class="pill ver w3">Verified by Brax</span>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+          <sc-if value="{{ fixed }}" hint-placeholder-val="{{ false }}">
+            <div class="note ok">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+              <span><b>This PC is ready.</b> 4 items fixed. Administrator rights were requested once per item through pkexec and are no longer held. Tools are in <span class="v">~/BraxDeviceToolkit/tools/</span></span>
+            </div>
+          </sc-if>
+          <sc-if value="{{ notFixed }}" hint-placeholder-val="{{ true }}">
+            <div class="note info">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/></svg>
+              <span>Fix downloads each item from <span class="v">download.os-source.co</span>, checks its signature and checksum, then installs it. You are asked for administrator rights only for the two system changes.</span>
+            </div>
+          </sc-if>
+          <div class="row">
+            <button type="button" class="btn ghost" onClick="{{ toWelcome }}">← Back</button>
+            <span class="sp"></span>
+            <button type="button" class="btn primary {{contCls}}" onClick="{{ toConnect }}">Continue</button>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isConnect }}" hint-placeholder-val="{{ false }}">
+          <div class="col tight">
+            <h1 class="h1">Connect your phone</h1>
+            <p class="lede">Turn the phone on and unlock it. Plug it straight into this PC with a data cable.</p>
+          </div>
+          <div class="grid2">
+            <div class="card">
+              <span class="cap">On the phone</span>
+              <div class="row top"><span class="chip q">1</span><span class="grow">Open <b class="t1">Settings → About phone</b> and tap <b class="t1">Build number</b> seven times.</span></div>
+              <div class="row top"><span class="chip q">2</span><span class="grow">In <b class="t1">Developer options</b>, turn on <b class="t1">USB debugging</b>.</span></div>
+              <div class="row top"><span class="chip q">3</span><span class="grow">Plug in the cable and tap <b class="t1">Allow</b> when the phone asks to trust this PC.</span></div>
+              <p class="xs t4">On Ubuntu Touch: Settings → About → Developer mode. Phone won't start? Go to <a href="Rescue.dc.html">Rescue</a> instead.</p>
+            </div>
+            <div class="card" style="align-items: center; justify-content: center; text-align: center; gap: 16px">
+              <sc-if value="{{ waiting }}" hint-placeholder-val="{{ true }}">
+                <div class="phone big offp" style="opacity: 0.5"></div>
+                <div class="row" style="gap: 8px"><span class="spin"></span><span class="h3">Waiting for a device</span></div>
+                <div class="bar ind" style="width: 220px"><i></i></div>
+                <p class="xs t4">Checking USB ports for vendor <span class="v">0e8d</span></p>
+                <button type="button" class="btn s" onClick="{{ plug }}">Prototype: plug in the phone</button>
+              </sc-if>
+              <sc-if value="{{ found }}" hint-placeholder-val="{{ false }}">
+                <div class="phone big"></div>
+                <span class="pill ok">Connected · Normal</span>
+                <h2 class="h2">BraX3 found</h2>
+                <p class="sm">Serial <span class="v">BX3A24071193</span> · iodéOS 7.9 · direct USB port</p>
+                <a class="btn primary" href="Home.dc.html">Go to Home</a>
+              </sc-if>
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" class="btn ghost" onClick="{{ toSetup }}">← Back</button>
+          </div>
+        </sc-if>
+      </main>
+    </div>
+    <dc-import name="ActivityDrawer" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"start":{"editor":"enum","options":["welcome","setup","connect"],"default":"welcome"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const step = s.step ?? p.start ?? 'welcome';
+    const fixed = !!s.fixed;
+    const plugged = !!s.plugged;
+    const row = (name, bad, badStatus, badCls, okDetail, badDetail) => fixed || !bad
+      ? { name, status: 'OK', cls: 'ok', dot: 'ok', detail: okDetail }
+      : { name, status: badStatus, cls: badCls, dot: badCls === 'risk' ? 'risk' : 'warn', detail: badDetail };
+    return {
+      themeCls: p.dark ? 'dark' : '', dark: !!p.dark,
+      isWelcome: step === 'welcome', inChrome: step !== 'welcome',
+      isSetup: step === 'setup', isConnect: step === 'connect',
+      s1Cls: step === 'setup' ? 'acc' : 'ok', s2Cls: step === 'connect' ? 'acc' : '',
+      device: plugged ? 'connected' : 'none',
+      fixed, notFixed: !fixed, fixCls: fixed ? 'off' : '', contCls: fixed ? '' : 'off',
+      waiting: !plugged, found: plugged,
+      rows: [
+        row('udev rule for USB vendor 0e8d', true, 'Missing', 'risk', '/etc/udev/rules.d/51-brax-mtk.rules · installed', 'Lets the toolkit open the phone without root · needs administrator rights'),
+        row('Membership in the dialout group', true, 'Missing', 'risk', 'Active after you next sign in — a temporary grant covers this session', 'Needed for the Flash and Service serial ports · needs administrator rights'),
+        row('ModemManager ignores the phone', false, 'OK', 'ok', 'Rule present · ModemManager 1.22', ''),
+        row('ADB & fastboot (platform-tools)', true, 'Wrong version', 'warn', 'Version 35.0.2 · ~/BraxDeviceToolkit/tools/platform-tools/35.0.2', 'Found 28.0.2 from the system package · the manifest needs 34.0 or newer'),
+        row('SP Flash Tool', true, 'Missing', 'risk', 'Version 6.2228 · ~/BraxDeviceToolkit/tools/spflash/6.2228', '62 MB download from the Brax portal')
+      ],
+      toSetup: () => this.setState({ step: 'setup' }),
+      toWelcome: () => this.setState({ step: 'welcome' }),
+      toConnect: () => this.setState({ step: 'connect' }),
+      fixAll: () => this.setState({ fixed: true }),
+      recheck: () => this.setState({ fixed: fixed }),
+      plug: () => this.setState({ plugged: true })
+    };
+  }
+}
+</script>
+</body>
+</html>

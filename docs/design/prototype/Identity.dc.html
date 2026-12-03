@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Identity</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+  <dc-import name="TopBar" device="{{ device }}" expert="{{ expert }}" dark="{{ dark }}" on-expert="{{ setExpert }}" hint-size="100%,133px"></dc-import>
+  <div class="body">
+    <div class="side-slot"><dc-import name="SideNav" active="identity" expert="{{ expert }}" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+    <main class="main">
+      <div class="col tight">
+        <span class="eyebrow">— Identity</span>
+        <h1 class="h1">{{ title }}</h1>
+      </div>
+      <div class="stepper" role="list" aria-label="Identity write steps">
+        <sc-for list="{{ steps }}" as="st" hint-placeholder-count="6">
+          <div class="st {{st.cls}}" role="listitem"><span class="n">{{ st.n }}</span><span>{{ st.label }}</span></div>
+        </sc-for>
+      </div>
+
+      <sc-if value="{{ isRead }}" hint-placeholder-val="{{ true }}">
+        <div class="card pad0">
+          <div class="li head"><span class="cap w2">Record</span><span class="cap grow">On the phone now</span><span class="cap grow">In your backup · 30 Nov 2026</span><span class="cap w2">Compare</span></div>
+          <div class="list">
+            <sc-for list="{{ rows }}" as="r" hint-placeholder-count="5">
+              <div class="li">
+                <span class="w2 h3">{{ r.name }}</span>
+                <span class="grow"><span class="v">{{ r.now }}</span></span>
+                <span class="grow"><span class="v">{{ r.bak }}</span></span>
+                <span class="w2"><span class="pill {{r.cls}}">{{ r.state }}</span></span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+        <div class="note warn">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+          <span class="grow"><b>IMEI 1 on the phone is empty.</b> That is why there is no signal on SIM 1. Your backup holds the value that belongs to this phone. Putting it back takes about 2 minutes.</span>
+        </div>
+        <div class="row wrap">
+          <button type="button" class="btn primary" onClick="{{ next }}">Restore from my backup</button>
+          <button type="button" class="btn">Read again</button>
+          <span class="sp"></span>
+          <span class="xs t4">Radio calibration is part of the identity backup and is restored with it.</span>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isMode }}" hint-placeholder-val="{{ false }}">
+        <div class="note info">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/></svg>
+          <span><b>The phone is in Normal mode. Identity records are written in Service mode.</b> The toolkit can switch it for you. Nothing is written during the switch.</span>
+        </div>
+        <div class="grid2">
+          <div class="card">
+            <span class="cap">How the switch works</span>
+            <div class="row top"><span class="chip q">1</span><span class="grow">The toolkit restarts the phone. The screen goes dark and stays dark — Service mode shows nothing.</span></div>
+            <div class="row top"><span class="chip q">2</span><span class="grow">Leave the cable in. The phone reappears on a new port within 30 seconds.</span></div>
+            <div class="row top"><span class="chip q">3</span><span class="grow">When the write is done, the toolkit restarts the phone back to Normal.</span></div>
+            <p class="xs t4">On Ubuntu Touch the restart is manual: power off, then plug in while the toolkit is waiting. Only IMEI records are supported there.</p>
+          </div>
+          <div class="card" style="align-items: center; justify-content: center; text-align: center; gap: 14px">
+            <div class="row" style="gap: 10px"><span class="pill ok">Normal · ADB</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span class="pill ver">Service · META</span></div>
+            <sc-if value="{{ switching }}" hint-placeholder-val="{{ false }}">
+              <div class="row" style="gap: 8px"><span class="spin"></span><span class="h3">Restarting into Service mode</span></div>
+              <div class="bar ind" style="width: 240px"><i></i></div>
+              <button type="button" class="btn s" onClick="{{ next }}">Prototype: phone is in Service mode</button>
+            </sc-if>
+            <sc-if value="{{ notSwitching }}" hint-placeholder-val="{{ true }}">
+              <button type="button" class="btn primary" onClick="{{ doSwitch }}">Switch to Service mode</button>
+              <button type="button" class="btn ghost s" onClick="{{ back }}">Not now</button>
+            </sc-if>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isEdit }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2">
+          <div class="card">
+            <div class="row"><span class="cap grow">Values to write</span><span class="pill {{srcCls}} nodot">{{ srcLabel }}</span></div>
+            <sc-for list="{{ fields }}" as="f" hint-placeholder-count="5">
+              <div class="row">
+                <label class="lbl w2" style="margin: 0" for="{{ f.id }}">{{ f.name }}</label>
+                <sc-if value="{{ expert }}" hint-placeholder-val="{{ false }}">
+                  <input id="{{ f.id }}" class="input {{f.cls}} grow" value="{{ f.val }}" onChange="{{ f.set }}" autocomplete="off" spellcheck="false">
+                </sc-if>
+                <sc-if value="{{ standard }}" hint-placeholder-val="{{ true }}">
+                  <span class="grow"><span class="v" style="padding: 6px 10px; display: inline-block">{{ f.val }}</span></span>
+                </sc-if>
+                <span class="w3 xs c-{{f.tone}}">{{ f.msg }}</span>
+              </div>
+            </sc-for>
+            <sc-if value="{{ standard }}" hint-placeholder-val="{{ true }}">
+              <p class="xs t4">Prefilled from this phone's own backup. Other values can be written in Expert mode only.</p>
+            </sc-if>
+            <sc-if value="{{ expert }}" hint-placeholder-val="{{ false }}">
+              <div class="row"><button type="button" class="btn ghost s" onClick="{{ reset }}">Reset to my backup</button><span class="xs t4">Format and check digits are validated as you type.</span></div>
+            </sc-if>
+          </div>
+          <div class="col">
+            <sc-if value="{{ same }}" hint-placeholder-val="{{ true }}">
+              <div class="note ok">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg>
+                <span><b>These are this phone's own values.</b> Everything equals the backup taken from serial <span class="v">BX3A24071193</span>.</span>
+              </div>
+            </sc-if>
+            <sc-if value="{{ differs }}" hint-placeholder-val="{{ false }}">
+              <div class="note risk">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+                <span><b>{{ diffCount }} differ from this phone's backup.</b> A wrong IMEI can get the phone blocked by networks, and a wrong MAC can break Wi-Fi or Bluetooth.</span>
+              </div>
+              <div class="note legal">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.400 8-8 9-4.600-1-8-4-8-9V7z"/><path d="M12 9v4M12 16v.500"/></svg>
+                <div class="col" style="gap: 8px">
+                  <span><b>Legal acknowledgment — required on every write.</b> Changing an IMEI to a value not assigned to this phone is illegal in many countries. Use your own IMEIs from your backups.</span>
+                  <label class="chk"><input type="checkbox" checked="{{ legal }}" onChange="{{ toggleLegal }}"><span>These identifiers are assigned to this phone, or I am legally allowed to write them. I take responsibility for this write.</span></label>
+                  <div><label class="lbl" for="id-confirm">Type the port name <span class="v">ttyACM1</span> to confirm</label><input id="id-confirm" class="input {{typedCls}}" value="{{ typed }}" onChange="{{ onTyped }}" placeholder="ttyACM1" autocomplete="off"></div>
+                </div>
+              </div>
+            </sc-if>
+            <div class="card flat" style="gap: 8px">
+              <span class="cap">Before the write</span>
+              <div class="row"><span class="dot ok"></span><span class="grow">Fresh identity backup taken at 10:06 and read back</span></div>
+              <div class="row"><span class="dot ok"></span><span class="grow">Phone is in Service mode on <span class="v">/dev/ttyACM1</span></span></div>
+              <div class="row"><span class="dot ok"></span><span class="grow">Firmware profile <span class="v">brax3-iode-7.x</span> supports all five records</span></div>
+            </div>
+            <div class="row"><button type="button" class="btn ghost" onClick="{{ toRead }}">Cancel</button><span class="sp"></span><button type="button" class="btn primary {{writeCls}}" onClick="{{ next }}">{{ writeLabel }}</button></div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isWriting }}" hint-placeholder-val="{{ false }}">
+        <div class="card">
+          <div class="row"><span class="h2 grow">Writing and reading back</span><span class="h2">3 of 5</span></div>
+          <div class="bar" style="height: 10px"><i style="width: 60%"></i></div>
+          <div class="row"><span class="dot ok"></span><span class="grow">IMEI 1 written · read back matched</span></div>
+          <div class="row"><span class="dot ok"></span><span class="grow">IMEI 2 written · read back matched</span></div>
+          <div class="row"><span class="spin"></span><span class="grow t1">Serial number</span></div>
+          <div class="row"><span class="dot"></span><span class="grow t4">Bluetooth MAC · Wi-Fi MAC</span></div>
+          <div class="row"><span class="xs t4 grow">Under a minute. Keep the cable in.</span><button type="button" class="btn s" onClick="{{ next }}">Prototype: finish</button></div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+        <div class="note ok" style="padding: 18px 20px">
+          <svg class="ic l" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.500l3 3 5-6"/></svg>
+          <div class="col tight"><span class="h2">Identity written and verified.</span><span>Read back matched · 5/5 records. The phone restarted into Normal mode and registered on the network.</span></div>
+        </div>
+        <div class="grid2">
+          <div class="card"><span class="cap">Evidence</span><dl class="kv" style="margin: 0"><span class="k">IMEI 1</span><span><span class="v">{{ imei1 }}</span> · matched</span><span class="k">IMEI 2</span><span><span class="v">356938112044251</span> · matched</span><span class="k">After restart</span><span class="t1">Android reports the same values</span><span class="k">Signal</span><span class="t1">SIM 1 registered</span></dl></div>
+          <div class="card"><span class="cap">Record</span><span class="v" style="white-space: normal; align-self: flex-start">~/BraxDeviceToolkit/records/2026-12-03_1006_identity_BX3A24071193/</span><span class="sm">Holds the values before and after, and the backup taken first.</span><span class="sp"></span><div class="row"><a class="btn primary" href="Home.dc.html">Done</a><button type="button" class="btn" onClick="{{ toRead }}">Read again</button></div></div>
+        </div>
+      </sc-if>
+    </main>
+  </div>
+  <dc-import name="ActivityDrawer" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["read","mode","edit","writing","done"],"default":"read"},"custom":{"editor":"boolean","default":false},"expert":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const order = ['read', 'mode', 'edit', 'writing', 'done'];
+    const step = s.step ?? p.start ?? 'read';
+    const i = order.indexOf(step);
+    const expert = s.expert ?? p.expert ?? false;
+    const bak = { imei1: '356938112044178', imei2: '356938112044251', serial: 'BX3A24071193', bt: '4C:5E:0C:A1:27:9E', wifi: '4C:5E:0C:A1:27:9F' };
+    const seed = p.custom ? { ...bak, imei1: '356938112051470' } : bak;
+    const vals = expert ? { ...seed, ...(s.vals || {}) } : bak;
+    const luhn = (v) => { if (!/^\d{15}$/.test(v)) return false; let sum = 0; for (let k = 0; k < 15; k++) { let d = +v[k]; if (k % 2 === 1) { d *= 2; if (d > 9) d -= 9; } sum += d; } return sum % 10 === 0; };
+    const mac = (v) => /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(v);
+    const valid = { imei1: luhn(vals.imei1), imei2: luhn(vals.imei2), serial: /^BX3[A-Z]\d{8}$/.test(vals.serial), bt: mac(vals.bt), wifi: mac(vals.wifi) };
+    const names = { imei1: 'IMEI 1', imei2: 'IMEI 2', serial: 'Serial', bt: 'Bluetooth MAC', wifi: 'Wi-Fi MAC' };
+    const keys = Object.keys(names);
+    const diff = keys.filter((k) => vals[k] !== bak[k]);
+    const allValid = keys.every((k) => valid[k]);
+    const typed = s.typed ?? '';
+    const legal = !!s.legal;
+    const canWrite = allValid && (diff.length === 0 || (legal && typed === 'ttyACM1'));
+    const labels = ['Read and compare', 'Service mode', 'Review values', 'Write', 'Read back', 'Restart and check'];
+    const at = step === 'done' ? 6 : step === 'writing' ? 3 : i;
+    const titles = { read: 'One record doesn’t match your backup.', mode: 'Switch the phone to Service mode.', edit: 'Review what will be written.', writing: 'Writing identity records.', done: 'Done.' };
+    const go = (st) => () => this.setState({ step: st });
+    return {
+      themeCls: p.dark ? 'dark' : '', dark: !!p.dark, expert, standard: !expert,
+      setExpert: (v) => this.setState({ expert: v }),
+      device: step === 'read' || step === 'done' ? 'connected' : step === 'mode' ? 'wrongmode' : 'service',
+      title: titles[step],
+      steps: labels.map((label, k) => ({ n: k < at ? '✓ ' + (k + 1) : String(k + 1), label, cls: k < at ? 'done' : k === at ? 'on' : '' })),
+      isRead: step === 'read', isMode: step === 'mode', isEdit: step === 'edit', isWriting: step === 'writing', isDone: step === 'done',
+      rows: keys.map((k) => ({ name: names[k], now: k === 'imei1' ? '000000000000000' : bak[k], bak: bak[k], state: k === 'imei1' ? 'Differs' : 'Match', cls: k === 'imei1' ? 'risk' : 'ok' })),
+      switching: !!s.switching, notSwitching: !s.switching, doSwitch: () => this.setState({ switching: true }),
+      fields: keys.map((k) => ({
+        id: 'f-' + k, name: names[k], val: vals[k],
+        cls: !valid[k] ? 'bad' : vals[k] !== bak[k] ? '' : 'good',
+        tone: !valid[k] ? 'risk' : vals[k] !== bak[k] ? 'warn' : 'ok',
+        msg: !valid[k] ? (k.startsWith('imei') ? 'Not valid · 15 digits, check digit fails' : 'Format not valid') : vals[k] !== bak[k] ? 'Valid · differs from backup' : 'Valid · equals backup',
+        set: (e) => this.setState({ vals: { ...vals, [k]: e.target.value.toUpperCase() }, legal: false, typed: '' })
+      })),
+      reset: () => this.setState({ vals: bak, legal: false, typed: '' }),
+      same: diff.length === 0, differs: diff.length > 0,
+      diffCount: diff.length === 1 ? names[diff[0]] + ' differs' : diff.length + ' values differ',
+      srcCls: diff.length ? 'warn' : 'ok', srcLabel: diff.length ? 'Edited · Expert' : 'From my backup',
+      legal, toggleLegal: () => this.setState({ legal: !legal }),
+      typed, onTyped: (e) => this.setState({ typed: e.target.value }),
+      typedCls: typed === 'ttyACM1' ? 'good' : typed ? 'bad' : '',
+      writeCls: canWrite ? '' : 'off', writeLabel: diff.length ? 'Write these values' : 'Restore my values',
+      imei1: vals.imei1,
+      next: go(order[Math.min(i + 1, 4)]), back: go(order[Math.max(i - 1, 0)]), toRead: go('read')
+    };
+  }
+}
+</script>
+</body>
+</html>

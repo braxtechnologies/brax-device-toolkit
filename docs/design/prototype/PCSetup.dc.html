@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PC Setup</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+  <dc-import name="TopBar" expert="{{ expert }}" dark="{{ dark }}" on-expert="{{ setExpert }}" hint-size="100%,133px"></dc-import>
+  <div class="body">
+    <div class="side-slot"><dc-import name="SideNav" active="pcsetup" expert="{{ expert }}" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+    <main class="main">
+      <div class="row top wrap">
+        <div class="col tight grow">
+          <span class="eyebrow">— PC Setup</span>
+          <h1 class="h1">{{ headline }}</h1>
+          <p class="lede">This checklist is built from the signed manifest for your PC and your devices. Fix downloads from the Brax portal, checks signature and checksum, then installs. Administrator rights are asked for one action at a time.</p>
+        </div>
+        <div class="col" style="align-items: flex-end; gap: 10px">
+          <div class="seg" role="group" aria-label="PC operating system">
+            <button type="button" class="{{linCls}}" onClick="{{ setLinux }}">Linux</button>
+            <button type="button" class="{{winCls}}" onClick="{{ setWindows }}">Windows</button>
+          </div>
+          <div class="row">
+            <button type="button" class="btn" onClick="{{ recheck }}">Check everything</button>
+            <button type="button" class="btn primary {{fixAllCls}}" onClick="{{ fixAll }}">{{ fixAllLabel }}</button>
+          </div>
+        </div>
+      </div>
+
+      <sc-if value="{{ rockchip }}" hint-placeholder-val="{{ false }}">
+        <div class="note info">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/></svg>
+          <span><b>Wallup 10B added.</b> Its manifest brought four more requirements. Nothing about the BraX3 list changed — every device adds its own rows to the same checklist.</span>
+        </div>
+      </sc-if>
+
+      <sc-for list="{{ groups }}" as="g" hint-placeholder-count="1">
+        <div class="card pad0">
+          <div class="li head">
+            <div class="phone {{g.glyph}}" style="transform: scale(0.6); margin: -12px -6px"></div>
+            <span class="col tight grow"><span class="h3">{{ g.title }}</span><span class="xs t4">{{ g.sub }}</span></span>
+            <span class="cap w2">Status</span>
+            <span class="cap w3">Trust</span>
+            <span class="w1"></span>
+          </div>
+          <div class="list">
+            <sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="5">
+              <div class="li">
+                <span class="dot {{r.dot}}"></span>
+                <span class="col tight grow">
+                  <span class="h3">{{ r.name }}</span>
+                  <span class="xs t4">{{ r.detail }}</span>
+                </span>
+                <span class="w2"><span class="pill {{r.cls}}">{{ r.status }}</span></span>
+                <span class="w3"><sc-if value="{{ r.trust }}" hint-placeholder-val="{{ true }}"><span class="pill {{r.trustCls}}">{{ r.trust }}</span></sc-if></span>
+                <span class="w1">
+                  <sc-if value="{{ r.canFix }}" hint-placeholder-val="{{ false }}"><button type="button" class="btn s" onClick="{{ r.fix }}">Fix</button></sc-if>
+                </span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-for>
+
+      <sc-if value="{{ allOk }}" hint-placeholder-val="{{ false }}">
+        <div class="note ok">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+          <span><b>Everything this PC needs is in place.</b> Checked today 09:44. Tools live in <span class="v">~/BraxDeviceToolkit/tools/&lt;tool&gt;/&lt;version&gt;</span> and never replace your system packages.</span>
+        </div>
+      </sc-if>
+      <sc-if value="{{ someBad }}" hint-placeholder-val="{{ true }}">
+        <p class="sm t4">{{ adminHint }} All downloads come from <span class="v">download.os-source.co</span> with <span class="v">.sha256</span> and <span class="v">.minisig</span> files.</p>
+      </sc-if>
+    </main>
+  </div>
+  <dc-import name="ActivityDrawer" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"rockchip":{"editor":"boolean","default":false},"os":{"editor":"enum","options":["linux","windows"],"default":"linux"},"expert":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const os = s.os ?? p.os ?? 'linux';
+    const fixed = s.fixed || {};
+    const tools = '~/BraxDeviceToolkit/tools/';
+    // [id, name, okDetail, badStatus, badCls, badDetail, trust]
+    const mtk = os === 'linux' ? [
+      ['udev', 'udev rule for USB vendor 0e8d', '/etc/udev/rules.d/51-brax-mtk.rules · from manifest', '', '', '', 'Verified by Brax'],
+      ['dialout', 'Membership in the dialout group', 'Your account is a member · needed for Flash and Service ports', '', '', '', ''],
+      ['mm', 'ModemManager ignores the phone', 'Rule loaded · ModemManager 1.22', 'Broken', 'risk', 'Rule file is present but not loaded — ModemManager can grab the port mid-write · needs pkexec', 'Verified by Brax'],
+      ['adb', 'ADB & fastboot (platform-tools)', 'Version 35.0.2 · ' + tools + 'platform-tools/35.0.2 · Brax portal', 'Wrong version', 'warn', 'Found 28.0.2 from the distribution package · the manifest needs 34.0 or newer', 'Verified by Brax'],
+      ['spft', 'SP Flash Tool', 'Version 6.2228 · ' + tools + 'spflash/6.2228 · Brax portal', 'Missing', 'risk', 'Not installed · 62 MB download', 'Verified by Brax'],
+      ['drv', 'MediaTek USB driver', 'Windows only — Linux talks to the phone through the udev rule above', 'na', '', '', '']
+    ] : [
+      ['drv', 'MediaTek USB driver (Windows)', 'Version 5.2307 · installed for all users · Brax portal', 'Missing', 'risk', 'Not installed · Windows asks for administrator approval (UAC) once', 'Verified by Brax'],
+      ['adb', 'ADB & fastboot (platform-tools)', 'Version 35.0.2 · ' + tools + 'platform-tools\\35.0.2 · Brax portal', '', '', '', 'Verified by Brax'],
+      ['spft', 'SP Flash Tool', 'Version 6.2228 · ' + tools + 'spflash\\6.2228 · Brax portal', '', '', '', 'Verified by Brax'],
+      ['udev', 'udev rules, dialout group, ModemManager', 'Linux only — not needed on Windows', 'na', '', '', '']
+    ];
+    const rk = os === 'linux' ? [
+      ['rkudev', 'udev rule for USB vendor 2207', '/etc/udev/rules.d/51-brax-rk.rules · from manifest', 'Missing', 'risk', 'Lets the toolkit open Maskrom and Loader devices without root · needs pkexec', 'Verified by Brax'],
+      ['rktool', 'upgrade_tool / rkdeveloptool', 'upgrade_tool 2.26 · ' + tools + 'rockchip/2.26 · Brax portal', 'Missing', 'risk', 'Not installed · 4 MB download', 'Verified by Brax'],
+      ['simg', 'simg2img', 'Version 1.1.4 · found on this PC (android-sdk-libsparse-utils)', '', '', '', 'Checksum only'],
+      ['rkdrv', 'DriverAssistant', 'Windows only — not needed on Linux', 'na', '', '', '']
+    ] : [
+      ['rkdrv', 'DriverAssistant (Windows)', 'Version 5.13 · Brax portal', 'Missing', 'risk', 'Not installed · Windows asks for administrator approval (UAC) once', 'Verified by Brax'],
+      ['rktool', 'upgrade_tool / rkdeveloptool', 'upgrade_tool 2.26 · ' + tools + 'rockchip\\2.26 · Brax portal', 'Missing', 'risk', 'Not installed · 4 MB download', 'Verified by Brax'],
+      ['simg', 'simg2img', 'Version 1.1.4 · bundled with the toolkit', '', '', '', 'Verified by Brax'],
+      ['rkudev', 'udev rule for vendor 2207', 'Linux only — not needed on Windows', 'na', '', '', '']
+    ];
+    let bad = 0;
+    const build = (rows) => rows.map(([id, name, okDetail, badStatus, badCls, badDetail, trust]) => {
+      const trustCls = trust === 'Checksum only' ? 'info' : 'ver';
+      if (badStatus === 'na') return { name, detail: okDetail, status: 'Not needed', cls: 'nodot', dot: '', trust: '', trustCls, canFix: false };
+      if (!badStatus || fixed[id + os]) return { name, detail: okDetail, status: 'OK', cls: 'ok', dot: 'ok', trust, trustCls, canFix: false };
+      bad += 1;
+      return { name, detail: badDetail, status: badStatus, cls: badCls, dot: badCls, trust, trustCls, canFix: true,
+        fix: () => this.setState({ fixed: { ...fixed, [id + os]: true } }) };
+    });
+    const groups = [{ title: 'BraX3', sub: 'MediaTek MT6835 · manifest brax3 2026.11.3', glyph: '', rows: build(mtk) }];
+    if (p.rockchip) groups.push({ title: 'Wallup 10B', sub: 'Rockchip RK3566 · manifest wallup10b 2026.11.1', glyph: 'tab', rows: build(rk) });
+    const all = {};
+    mtk.concat(rk).forEach((r) => { all[r[0] + os] = true; });
+    return {
+      themeCls: p.dark ? 'dark' : '', dark: !!p.dark,
+      expert: s.expert ?? p.expert ?? false,
+      setExpert: (v) => this.setState({ expert: v }),
+      rockchip: !!p.rockchip, groups,
+      headline: bad ? bad + (bad === 1 ? ' item needs' : ' items need') + ' attention on this PC.' : 'This PC is ready.',
+      allOk: bad === 0, someBad: bad > 0,
+      fixAllCls: bad ? '' : 'off', fixAllLabel: bad ? 'Fix all · ' + bad : 'Fix all',
+      adminHint: os === 'linux' ? 'System changes ask for your password through pkexec, once per item.' : 'Driver installs ask for approval through Windows UAC, once per item.',
+      linCls: os === 'linux' ? 'on' : '', winCls: os === 'windows' ? 'on' : '',
+      setLinux: () => this.setState({ os: 'linux' }),
+      setWindows: () => this.setState({ os: 'windows' }),
+      fixAll: () => this.setState({ fixed: { ...fixed, ...all } }),
+      recheck: () => this.setState({ fixed: {} })
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rescue</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+  <dc-import name="TopBar" device="{{ device }}" expert="{{ expert }}" dark="{{ dark }}" on-expert="{{ setExpert }}" hint-size="100%,133px"></dc-import>
+  <div class="body">
+    <div class="side-slot"><dc-import name="SideNav" active="rescue" expert="{{ expert }}" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+    <main class="main">
+      <div class="col tight">
+        <span class="eyebrow">— Rescue</span>
+        <h1 class="h1">{{ title }}</h1>
+      </div>
+
+      <sc-if value="{{ isPick }}" hint-placeholder-val="{{ true }}">
+        <p class="lede">Start from what you see, not from a tool. Every path ends with a fix, or with exactly what to send to Brax support.</p>
+        <div class="grid2">
+          <sc-for list="{{ symptoms }}" as="y" hint-placeholder-count="4">
+            <button type="button" class="choice {{y.cls}}" style="align-items: flex-start; padding: 18px" onClick="{{ y.pick }}">
+              <span class="chip q"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ y.d }}"/></svg></span>
+              <span class="col tight grow"><span class="h2">{{ y.name }}</span><span class="sm">{{ y.text }}</span><span class="xs t4">{{ y.route }}</span></span>
+            </button>
+          </sc-for>
+        </div>
+        <div class="row"><span class="sp"></span><button type="button" class="btn primary" onClick="{{ next }}">Start with “{{ symName }}”</button></div>
+      </sc-if>
+
+      <sc-if value="{{ inFlow }}" hint-placeholder-val="{{ false }}">
+        <div class="stepper" role="list" aria-label="Rescue steps">
+          <sc-for list="{{ steps }}" as="st" hint-placeholder-count="4">
+            <div class="st {{st.cls}}" role="listitem"><span class="n">{{ st.n }}</span><span>{{ st.label }}</span></div>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isCable }}" hint-placeholder-val="{{ false }}">
+        <div class="card pad0">
+          <div class="list">
+            <div class="li"><span class="dot ok"></span><span class="col tight grow"><span class="h3">This PC is set up</span><span class="xs t4">PC Setup: 5 of 5 OK · checked today 09:12</span></span><span class="pill ok">OK</span></div>
+            <div class="li"><label class="chk grow"><input type="checkbox" checked="{{ c1 }}" onChange="{{ t1 }}"><span><b class="t1">I am using a data cable.</b> The cable from the box, or one that has moved files before. Many cables only charge.</span></label></div>
+            <div class="li"><label class="chk grow"><input type="checkbox" checked="{{ c2 }}" onChange="{{ t2 }}"><span><b class="t1">The cable goes straight into the PC.</b> No hub, dock, monitor or keyboard port. On a desktop, use a port at the back.</span></label></div>
+            <div class="li"><label class="chk grow"><input type="checkbox" checked="{{ c3 }}" onChange="{{ t3 }}"><span><b class="t1">The phone was charged for 20 minutes.</b> A flat battery looks the same as a boot loop.</span></label></div>
+          </div>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Symptoms</button><span class="sp"></span><button type="button" class="btn primary {{cableCls}}" onClick="{{ next }}">Continue</button></div>
+      </sc-if>
+
+      <sc-if value="{{ isMode }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2">
+          <div class="card">
+            <span class="cap">Get the phone into Flash mode</span>
+            <div class="row top"><span class="chip q">1</span><span class="grow">Unplug the cable. Hold <b class="t1">Power</b> for 12 seconds, until the logo goes away and the screen stays off.</span></div>
+            <div class="row top"><span class="chip q">2</span><span class="grow">Hold <b class="t1">Volume down</b> and keep holding it.</span></div>
+            <div class="row top"><span class="chip q">3</span><span class="grow">Plug the cable in. Let go when this screen changes. The phone stays dark — that is correct.</span></div>
+            <p class="xs t4">A boot-looping phone drops in and out of USB every few seconds, so Normal and Recovery modes can't be held. Flash mode works below the operating system.</p>
+          </div>
+          <div class="card" style="align-items: center; justify-content: center; text-align: center; gap: 14px">
+            <sc-if value="{{ seeking }}" hint-placeholder-val="{{ true }}">
+              <div class="phone big offp" style="opacity: 0.55"></div>
+              <div class="row" style="gap: 8px"><span class="spin"></span><span class="h3">Looking for the phone in any mode</span></div>
+              <div class="bar ind" style="width: 240px"><i></i></div>
+              <p class="xs t4">Seen 3 times in the last minute as <span class="v">0e8d:2000</span>, each for under 2 seconds</p>
+              <button type="button" class="btn s" onClick="{{ detect }}">Prototype: phone enters Flash mode</button>
+            </sc-if>
+            <sc-if value="{{ detected }}" hint-placeholder-val="{{ false }}">
+              <div class="phone big offp"></div>
+              <span class="pill acc">Flash · BROM / Preloader</span>
+              <h2 class="h2">Found a device with chip MT6835</h2>
+              <p class="sm">Is this your BraX3? It is the only model in the manifest with this chip.</p>
+              <div class="row"><button type="button" class="btn primary" onClick="{{ next }}">Yes, it is my BraX3</button><a class="btn ghost" href="S-ChipOnly.dc.html">Something else</a></div>
+            </sc-if>
+          </div>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button></div>
+      </sc-if>
+
+      <sc-if value="{{ isProbe }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2">
+          <div class="card">
+            <div class="row"><span class="cap grow">Read-only probe</span><span class="pill ok">Nothing was written</span></div>
+            <dl class="kv" style="margin: 0">
+              <span class="k">Chip</span><span><span class="v">MT6835 (0x1209)</span></span>
+              <span class="k">Secure boot</span><span class="t1">On · signed download agent accepted</span>
+              <span class="k">Serial</span><span><span class="v">BX3A24071193</span> · read from proinfo</span>
+              <span class="k">Partition table</span><span class="t1">Readable · 23 partitions</span>
+              <span class="k">Identity</span><span class="row" style="gap: 8px"><span class="t1">Intact, equals the backup</span><span class="pill ok">Match</span></span>
+              <span class="k">boot / vendor_boot</span><span class="row" style="gap: 8px"><span class="t1">Don't match any known build</span><span class="pill risk">Damaged</span></span>
+              <span class="k">super</span><span class="t1">Matches iodéOS 7.9-20261114</span>
+            </dl>
+          </div>
+          <div class="card flat">
+            <span class="cap">What this means</span>
+            <p>The part of the system that starts the phone is damaged. Your identity records and the rest of the system are fine. Your data partition was not read and has not been touched.</p>
+            <p class="sm t4">This usually follows an interrupted update. It is fixable from here.</p>
+          </div>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button><span class="sp"></span><button type="button" class="btn primary" onClick="{{ next }}">See how to fix it</button></div>
+      </sc-if>
+
+      <sc-if value="{{ isFix }}" hint-placeholder-val="{{ false }}">
+        <div class="grid3">
+          <a class="choice on" style="align-items: flex-start; padding: 18px" href="Backup.dc.html">
+            <span class="col tight"><span class="row" style="gap: 8px"><span class="h2">Restore the device image</span></span><span class="pill ok nodot" style="align-self: flex-start">Recommended</span><span class="sm">Puts back the system from your verified backup of 30 Nov. Your data stays. About 16 minutes.</span></span>
+          </a>
+          <a class="choice" style="align-items: flex-start; padding: 18px" href="Install.dc.html">
+            <span class="col tight"><span class="h2">Reinstall an OS</span><span class="sm">Installs iodéOS 7.10 or another system from the catalog. Data is kept when the manifest allows it.</span></span>
+          </a>
+          <a class="choice" style="align-items: flex-start; padding: 18px" href="Logs.dc.html">
+            <span class="col tight"><span class="h2">Collect logs for support</span><span class="sm">Changes nothing on the phone. Saves the probe result and this session for Brax.</span></span>
+          </a>
+        </div>
+        <div class="card flat">
+          <span class="cap">If none of this works — here's what to send to Brax support</span>
+          <div class="row wrap"><span class="tag">Support bundle (.zip)</span><span class="tag">Serial BX3A24071193</span><span class="tag">Symptom: stuck on logo</span><span class="tag">Probe: boot / vendor_boot damaged</span><span class="sp"></span><a class="btn s" href="Logs.dc.html">Prepare bundle</a></div>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button></div>
+      </sc-if>
+    </main>
+  </div>
+  <dc-import name="ActivityDrawer" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["pick","cable","mode","probe","fix"],"default":"pick"},"expert":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const order = ['pick', 'cable', 'mode', 'probe', 'fix'];
+    const step = s.step ?? p.start ?? 'pick';
+    const i = order.indexOf(step);
+    const sym = s.sym ?? 'logo';
+    const syms = [
+      ['dead', 'Phone doesn’t respond / no screen', 'Black screen, no vibration, no charging light.', 'Cable checks → Flash mode → read-only probe → restore or reinstall', 'M7 3h10v18H7zM10 18h4M4 4l16 16'],
+      ['logo', 'Stuck on logo / boot loop', 'Shows the brax logo, restarts, shows it again.', 'Cable checks → Flash mode → read-only probe → restore or reinstall', 'M4 12a8 8 0 0 1 14-5.3M20 4v4h-4M20 12a8 8 0 0 1-14 5.3M4 20v-4h4'],
+      ['broken', 'Starts, but something is broken', 'No signal, no Wi-Fi, wrong or empty IMEI.', 'Compare identity with backup → restore identity in Service mode', 'M3 20h2V15H3zM8 20h2V11H8zM13 20h2V7h-2zM18 4l4 4M22 4l-4 4'],
+      ['boot', 'Lost bootloader / failed install', 'An install or unlock stopped halfway.', 'Find the open record → resume, or restore the device image', 'M5 11h14v9H5zM8 11V8a4 4 0 0 1 7-2.6M12 14v3']
+    ];
+    const labels = ['Cable and port', 'Find the phone', 'Read-only probe', 'Fix or get help'];
+    const titles = { pick: 'What is the phone doing?', cable: 'First, the cable and the port.', mode: 'Find the phone.', probe: 'Here is what the phone reports.', fix: 'Three ways forward.' };
+    const go = (st) => () => this.setState({ step: st });
+    const picked = syms.find((y) => y[0] === sym);
+    return {
+      themeCls: p.dark ? 'dark' : '', dark: !!p.dark,
+      expert: s.expert ?? p.expert ?? false,
+      setExpert: (v) => this.setState({ expert: v }),
+      device: i >= 3 || (step === 'mode' && s.detected) ? 'flash' : 'none',
+      title: titles[step], symName: picked[1],
+      isPick: step === 'pick', inFlow: step !== 'pick',
+      isCable: step === 'cable', isMode: step === 'mode', isProbe: step === 'probe', isFix: step === 'fix',
+      symptoms: syms.map((y) => ({ name: y[1], text: y[2], route: y[3], d: y[4], cls: y[0] === sym ? 'on' : '', pick: () => this.setState({ sym: y[0] }) })),
+      steps: labels.map((label, k) => ({ n: k < i - 1 ? '✓ ' + (k + 1) : String(k + 1), label, cls: k < i - 1 ? 'done' : k === i - 1 ? 'on' : '' })),
+      c1: !!s.c1, c2: !!s.c2, c3: !!s.c3,
+      t1: () => this.setState({ c1: !s.c1 }), t2: () => this.setState({ c2: !s.c2 }), t3: () => this.setState({ c3: !s.c3 }),
+      cableCls: s.c1 && s.c2 && s.c3 ? '' : 'off',
+      seeking: !s.detected, detected: !!s.detected, detect: () => this.setState({ detected: true }),
+      next: go(order[Math.min(i + 1, 4)]), back: go(order[Math.max(i - 1, 0)])
+    };
+  }
+}
+</script>
+</body>
+</html>

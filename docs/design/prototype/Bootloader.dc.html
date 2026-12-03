@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bootloader</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+  <dc-import name="TopBar" device="{{ device }}" unlocked="{{ unlocked }}" expert="{{ expert }}" dark="{{ dark }}" on-expert="{{ setExpert }}" hint-size="100%,133px"></dc-import>
+  <div class="body">
+    <div class="side-slot"><dc-import name="SideNav" active="bootloader" expert="{{ expert }}" limited="{{ isUt }}" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+    <main class="main">
+      <div class="col tight">
+        <span class="eyebrow">— Bootloader</span>
+        <h1 class="h1">{{ title }}</h1>
+      </div>
+
+      <sc-if value="{{ isState }}" hint-placeholder-val="{{ true }}">
+        <div class="grid2">
+          <div class="card">
+            <div class="row"><span class="cap grow">Current state</span><span class="pill {{stCls}}">{{ stLabel }}</span></div>
+            <p>{{ stText }}</p>
+            <dl class="kv sm" style="margin: 0"><span class="k">Installed OS</span><span class="t1">{{ osLabel }}</span><span class="k">Lock-safe in manifest</span><span class="t1">{{ lockSafe }}</span><span class="k">OEM unlocking</span><span class="t1">{{ oemLabel }}</span></dl>
+          </div>
+          <div class="col">
+            <sc-if value="{{ isLocked }}" hint-placeholder-val="{{ true }}">
+              <div class="card">
+                <h2 class="h2">Unlock the bootloader</h2>
+                <p class="sm">Needed for systems Brax doesn't sign, and for some Expert operations. <b class="t1">Unlocking erases everything on the phone</b> — the phone does this itself, as a protection.</p>
+                <button type="button" class="btn primary" style="align-self: flex-start" onClick="{{ next }}">Start unlock</button>
+              </div>
+              <div class="card flat">
+                <div class="row"><span class="h3 grow">Lock the bootloader</span><span class="pill nodot">Already locked</span></div>
+              </div>
+            </sc-if>
+            <sc-if value="{{ isUt }}" hint-placeholder-val="{{ false }}">
+              <div class="card flat" style="border-color: var(--risk)">
+                <div class="row"><h2 class="h2 grow">Lock the bootloader</h2><span class="pill risk">Blocked</span></div>
+                <p><b class="t1">Not available for this OS build.</b> Ubuntu Touch 24.04-1.1 is not marked lock-safe in the manifest. A locked bootloader only starts systems signed for it — locking now could leave this phone unable to start.</p>
+                <p class="sm t4">To lock safely, first install a lock-safe system: BaseOS 2.4 or iodéOS 7.10.</p>
+                <div class="row wrap"><a class="btn s" href="Install.dc.html">See lock-safe systems</a><button type="button" class="btn s off">Lock bootloader</button></div>
+              </div>
+              <div class="card flat"><div class="row"><span class="h3 grow">Unlock the bootloader</span><span class="pill nodot">Already unlocked</span></div></div>
+            </sc-if>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ inFlow }}" hint-placeholder-val="{{ false }}">
+        <div class="stepper" role="list" aria-label="Unlock steps">
+          <sc-for list="{{ steps }}" as="st" hint-placeholder-count="6">
+            <div class="st {{st.cls}}" role="listitem"><span class="n">{{ st.n }}</span><span>{{ st.label }}</span></div>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isBackup }}" hint-placeholder-val="{{ false }}">
+        <div class="note warn">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+          <span><b>Unlocking erases the phone.</b> Photos, apps, accounts and settings are removed by the phone itself. Locking again later erases it once more.</span>
+        </div>
+        <div class="grid2">
+          <a class="choice on" style="align-items: flex-start; padding: 18px" href="Backup.dc.html"><span class="col tight"><span class="row" style="gap: 8px"><span class="h2">Back up My data first</span><span class="pill ok nodot">Recommended</span></span><span class="sm">About 12 minutes for 9.4 GB. Restores to any BraX3 afterwards.</span></span></a>
+          <button type="button" class="choice" style="align-items: flex-start; padding: 18px" onClick="{{ next }}"><span class="col tight"><span class="h2">Continue without a data backup</span><span class="sm">There is no My data backup for this phone. Identity and device image are backed up and verified.</span></span></button>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button></div>
+      </sc-if>
+
+      <sc-if value="{{ isOem }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2">
+          <div class="card">
+            <div class="row"><span class="h2 grow">“OEM unlocking” is {{ oemWord }}</span><span class="pill {{oemCls}}">{{ oemPill }}</span></div>
+            <sc-if value="{{ oemOff }}" hint-placeholder-val="{{ true }}">
+              <p>The phone refuses to unlock until this switch is on. Only you can turn it on, on the phone:</p>
+              <div class="row top"><span class="chip q">1</span><span class="grow">Open <b class="t1">Settings → System → Developer options</b>.</span></div>
+              <div class="row top"><span class="chip q">2</span><span class="grow">Turn on <b class="t1">OEM unlocking</b> and enter your screen lock.</span></div>
+              <div class="row top"><span class="chip q">3</span><span class="grow">Come back here. The toolkit checks again by itself.</span></div>
+              <button type="button" class="btn s" style="align-self: flex-start" onClick="{{ oemOn }}">Prototype: switch turned on</button>
+            </sc-if>
+            <sc-if value="{{ oemIsOn }}" hint-placeholder-val="{{ false }}">
+              <p>Read from the phone just now. The bootloader will accept an unlock request.</p>
+            </sc-if>
+          </div>
+          <div class="card flat">
+            <span class="cap">Next</span>
+            <p class="sm">The toolkit restarts the phone into Bootloader mode (fastboot). The phone shows a small text screen — that is expected.</p>
+            <span class="sp"></span>
+            <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button><span class="sp"></span><button type="button" class="btn primary {{oemNext}}" onClick="{{ next }}">Restart into Bootloader mode</button></div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isConfirm }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2">
+          <div class="card">
+            <span class="cap">Review — what happens to BX3A24071193</span>
+            <div class="row top"><span class="pill info w1">Changes</span><span class="grow">Bootloader: locked → unlocked. Verified boot is turned off. The phone shows a warning at every start.</span></div>
+            <div class="row top"><span class="pill risk w1">Erased</span><span class="grow">Everything in your data: apps, photos, accounts, settings</span></div>
+            <div class="row top"><span class="pill ok w1">Kept</span><span class="grow">The operating system, IMEI, serial, MAC addresses and calibration</span></div>
+          </div>
+          <div class="card">
+            <span class="cap">Typed confirmation</span>
+            <label class="lbl" for="bl-confirm">Type <span class="v">UNLOCK</span> to send the request</label>
+            <input id="bl-confirm" class="input {{typedCls}}" value="{{ typed }}" onChange="{{ onTyped }}" placeholder="UNLOCK" autocomplete="off" style="font-size: 16px; height: 48px; letter-spacing: 0.08em">
+            <p class="xs t4">Nothing is erased until you also confirm on the phone itself.</p>
+            <div class="row"><button type="button" class="btn ghost" onClick="{{ back }}">← Back</button><span class="sp"></span><button type="button" class="btn primary {{goCls}}" onClick="{{ next }}">Send unlock request</button></div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isPhone }}" hint-placeholder-val="{{ false }}">
+        <div class="grid2">
+          <div class="card" style="align-items: center; text-align: center; gap: 14px; padding: 28px">
+            <div class="phone big offp"></div>
+            <div class="row" style="gap: 8px"><span class="spin"></span><span class="h2">Confirm on the phone</span></div>
+            <p class="sm" style="max-width: 44ch">The toolkit can't press these keys for you. The request times out after 5 minutes and nothing changes.</p>
+          </div>
+          <div class="card">
+            <span class="cap">On the phone's text screen</span>
+            <div class="row top"><span class="chip q">1</span><span class="grow">Press <b class="t1">Volume up</b> to choose “Unlock the bootloader”.</span></div>
+            <div class="row top"><span class="chip q">2</span><span class="grow">The phone erases its data and restarts. This takes about 2 minutes.</span></div>
+            <div class="row top"><span class="chip q">3</span><span class="grow">Changed your mind? Press <b class="t1">Volume down</b>. Nothing is erased.</span></div>
+            <span class="sp"></span>
+            <div class="row wrap"><button type="button" class="btn s" onClick="{{ next }}">Prototype: Volume up pressed</button><button type="button" class="btn s" onClick="{{ toState }}">Prototype: Volume down</button></div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+        <div class="note ok" style="padding: 18px 20px">
+          <svg class="ic l" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.500l3 3 5-6"/></svg>
+          <div class="col tight"><span class="h2">The bootloader is unlocked.</span><span>Read back from the phone: <span class="v">unlocked: yes</span>. The phone erased its data and started iodéOS 7.9 as new.</span></div>
+        </div>
+        <div class="row wrap"><a class="btn primary" href="Home.dc.html">Done</a><a class="btn" href="Backup.dc.html">Restore My data</a><a class="btn ghost" href="Install.dc.html">Install another OS →</a></div>
+      </sc-if>
+    </main>
+  </div>
+  <dc-import name="ActivityDrawer" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["state","backup","oem","confirm","phone","done"],"default":"state"},"os":{"editor":"enum","options":["iode","ut"],"default":"iode"},"expert":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const order = ['state', 'backup', 'oem', 'confirm', 'phone', 'done'];
+    const step = s.step ?? p.start ?? 'state';
+    const i = order.indexOf(step);
+    const ut = (p.os ?? 'iode') === 'ut';
+    const oem = !!s.oem;
+    const typed = s.typed ?? '';
+    const labels = ['Back up data', 'OEM unlocking', 'Bootloader mode', 'Review and confirm', 'Confirm on phone', 'Result'];
+    const at = step === 'backup' ? 0 : step === 'oem' ? (oem ? 2 : 1) : step === 'confirm' ? 3 : step === 'phone' ? 4 : 6;
+    const titles = { state: ut ? 'Unlocked. Locking is blocked for this OS.' : 'Locked. Verified boot is on.', backup: 'First, your data.', oem: 'Check “OEM unlocking”.', confirm: 'Review and confirm.', phone: 'Now confirm on the phone.', done: 'Unlocked.' };
+    const go = (st) => () => this.setState({ step: st });
+    return {
+      themeCls: p.dark ? 'dark' : '', dark: !!p.dark,
+      expert: s.expert ?? p.expert ?? false,
+      setExpert: (v) => this.setState({ expert: v }),
+      device: ut || step === 'confirm' || step === 'phone' ? 'ut' : 'connected',
+      unlocked: step === 'done', isUt: ut, isLocked: !ut,
+      title: titles[step],
+      isState: step === 'state', inFlow: step !== 'state' && step !== 'done',
+      isBackup: step === 'backup', isOem: step === 'oem', isConfirm: step === 'confirm', isPhone: step === 'phone', isDone: step === 'done',
+      steps: labels.map((label, k) => ({ n: k < at ? '✓ ' + (k + 1) : String(k + 1), label, cls: k < at ? 'done' : k === at ? 'on' : '' })),
+      stCls: ut ? 'warn' : 'ok', stLabel: ut ? 'Unlocked' : 'Locked',
+      stText: ut ? 'The phone starts any system, signed or not. Verified boot is off, so the phone can’t prove its system is untouched.' : 'The phone only starts systems signed for it. This is the safest state and the one it shipped in.',
+      osLabel: ut ? 'Ubuntu Touch 24.04-1.1' : 'iodéOS 7.9-20261114', lockSafe: ut ? 'No' : 'Yes',
+      oemLabel: ut ? 'On' : 'Off — needed before unlocking',
+      oemOff: !oem, oemIsOn: oem, oemOn: () => this.setState({ oem: true }),
+      oemWord: oem ? 'on' : 'off', oemCls: oem ? 'ok' : 'risk', oemPill: oem ? 'On' : 'Off', oemNext: oem ? '' : 'off',
+      typed, onTyped: (e) => this.setState({ typed: e.target.value }),
+      typedCls: typed === 'UNLOCK' ? 'good' : typed ? 'bad' : '', goCls: typed === 'UNLOCK' ? '' : 'off',
+      next: go(order[Math.min(i + 1, 5)]), back: go(order[Math.max(i - 1, 0)]), toState: go('state')
+    };
+  }
+}
+</script>
+</body>
+</html>

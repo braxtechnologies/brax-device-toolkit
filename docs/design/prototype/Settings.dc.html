@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings, About and Updates</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="toolkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bx app {{themeCls}}">
+  <dc-import name="TopBar" expert="{{ expert }}" dark="{{ dark }}" on-expert="{{ setExpert }}" hint-size="100%,133px"></dc-import>
+  <div class="body">
+    <div class="side-slot"><dc-import name="SideNav" active="settings" expert="{{ expert }}" dark="{{ dark }}" hint-size="224px,420px"></dc-import></div>
+    <main class="main">
+      <div class="col tight">
+        <span class="eyebrow">— Settings &amp; About</span>
+        <h1 class="h1">{{ title }}</h1>
+      </div>
+      <div class="grid2">
+        <div class="col">
+          <div class="card">
+            <div class="row"><span class="cap grow">Toolkit update</span><span class="pill {{upCls}}">{{ upPill }}</span></div>
+
+            <sc-if value="{{ isAvail }}" hint-placeholder-val="{{ true }}">
+              <h2 class="h2">Version 1.5.0 is available</h2>
+              <p class="sm">You have 1.4.2. Released 1 Dec 2026 · 84 MB · Stable channel. You are always asked before an update installs.</p>
+              <div class="inset sm"><b class="t1" style="font-family: var(--display)">What changes</b><br>— Resume an interrupted install from the partition where it stopped<br>— Ubuntu Touch: IMEI restore without a second restart<br>— Wallup 10B support, behind the manifest<br>— Fix: free-space check on encrypted home folders</div>
+              <div class="row wrap"><button type="button" class="btn primary" onClick="{{ next }}">Download and verify</button><button type="button" class="btn ghost" onClick="{{ later }}">Not now</button></div>
+            </sc-if>
+
+            <sc-if value="{{ isDown }}" hint-placeholder-val="{{ false }}">
+              <h2 class="h2">Downloading 1.5.0</h2>
+              <div class="bar"><i style="width: 64%"></i></div>
+              <span class="xs t4">54 of 84 MB · from <span class="v">download.os-source.co</span> · signature is checked when the download ends</span>
+              <div class="row wrap"><button type="button" class="btn" onClick="{{ later }}">Cancel</button><span class="sp"></span><button type="button" class="btn s" onClick="{{ next }}">Prototype: download done</button><button type="button" class="btn s" onClick="{{ badSig }}">Prototype: bad signature</button></div>
+            </sc-if>
+
+            <sc-if value="{{ isReady }}" hint-placeholder-val="{{ false }}">
+              <h2 class="h2">1.5.0 is verified and ready</h2>
+              <div class="row"><span class="dot ok"></span><span class="grow">sha256 matches the published checksum</span></div>
+              <div class="row"><span class="dot ok"></span><span class="grow">minisign signature is valid for the Brax release key</span></div>
+              <div class="row"><span class="dot ok"></span><span class="grow">No operation is running — updates never install during one</span></div>
+              <p class="xs t4">The toolkit restarts. Version 1.4.2 is kept so you can roll back.</p>
+              <div class="row wrap"><button type="button" class="btn primary" onClick="{{ next }}">Install and restart</button><button type="button" class="btn ghost" onClick="{{ later }}">Later</button></div>
+            </sc-if>
+
+            <sc-if value="{{ isBad }}" hint-placeholder-val="{{ false }}">
+              <h2 class="h2">This update was not installed</h2>
+              <div class="note risk"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg><span><b>The signature is not valid.</b> The file doesn't carry a Brax signature, so it was deleted. There is no way to install an unsigned toolkit update — not in Expert mode either.</span></div>
+              <p class="xs t4">You keep 1.4.2. This is usually a broken download. If it happens twice, tell Brax support.</p>
+              <div class="row wrap"><button type="button" class="btn" onClick="{{ retry }}">Download again</button><a class="btn ghost" href="Logs.dc.html">Collect support bundle</a></div>
+            </sc-if>
+
+            <sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+              <h2 class="h2">You are on 1.5.0</h2>
+              <p class="sm">The toolkit restarted after the update. Expert mode was turned off by the restart, as always.</p>
+              <div class="row wrap"><button type="button" class="btn" onClick="{{ rollback }}">Roll back to 1.4.2</button><button type="button" class="btn ghost">Check for updates</button></div>
+            </sc-if>
+
+            <sc-if value="{{ isLater }}" hint-placeholder-val="{{ false }}">
+              <h2 class="h2">Version 1.4.2</h2>
+              <p class="sm">Update 1.5.0 is waiting. The toolkit checks at startup and from here — it never installs by itself.</p>
+              <div class="row wrap"><button type="button" class="btn" onClick="{{ retry }}">See update 1.5.0</button></div>
+            </sc-if>
+          </div>
+
+          <div class="card flat">
+            <span class="cap">About</span>
+            <dl class="kv sm" style="margin: 0">
+              <span class="k">Toolkit</span><span><span class="v">{{ version }}</span> · Linux AppImage</span>
+              <span class="k">Device manifest</span><span><span class="v">2026.11.3</span> · signed by Brax</span>
+              <span class="k">Last fetched</span><span class="t1">Today, 09:12 · works offline with the last good copy</span>
+              <span class="k">Devices</span><span class="t1">BraX3 (MediaTek MT6835)</span>
+              <span class="k">Source</span><span><span class="v">download.os-source.co</span> only</span>
+            </dl>
+          </div>
+        </div>
+
+        <div class="card">
+          <span class="cap">Settings</span>
+          <div class="row wrap"><span class="col tight grow"><span class="h3">Theme</span><span class="xs t4">Light is the default</span></span>
+            <div class="seg" role="group" aria-label="Theme"><button type="button" class="{{liCls}}" onClick="{{ setLight }}">Light</button><button type="button" class="{{daCls}}" onClick="{{ setDark }}">Dark</button></div></div>
+          <hr class="hr">
+          <div class="row wrap"><span class="col tight grow"><span class="h3">Expert mode</span><span class="xs t4">On for this session only, after a risk notice. Turns off when the app restarts. Switch it from the header.</span></span>
+            <span class="pill {{exCls}} nodot">{{ exLabel }}</span></div>
+          <hr class="hr">
+          <div class="row wrap"><span class="col tight grow"><span class="h3">Update channel</span><span class="xs t4">{{ chHint }}</span></span>
+            <div class="seg" role="group" aria-label="Update channel"><button type="button" class="{{stCls}}" onClick="{{ setStable }}">Stable</button><button type="button" class="{{prCls}}" onClick="{{ setPreview }}">Preview</button></div></div>
+          <hr class="hr">
+          <div class="col tight"><span class="h3">Data folder</span><span class="xs t4">Backups, records, tools and support bundles. One timestamped folder per operation. Backups are write-once.</span></div>
+          <div class="row wrap"><span class="v grow" style="padding: 9px 12px; white-space: normal">~/BraxDeviceToolkit/</span><button type="button" class="btn s">Change</button><button type="button" class="btn ghost s">Open</button></div>
+          <span class="xs t4">31.6 GB used · 212 GB free on this disk</span>
+          <hr class="hr">
+          <div class="row wrap"><span class="col tight grow"><span class="h3">Telemetry</span><span class="xs t4">There is none. No account. No tracking. No uploads.</span></span><span class="pill ok">Off · can't be turned on</span></div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <dc-import name="ActivityDrawer" dark="{{ dark }}" hint-size="100%,37px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["avail","down","ready","bad","done","later"],"default":"avail"},"expert":{"editor":"boolean","default":false},"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const p = this.props;
+    const order = ['avail', 'down', 'ready', 'done'];
+    const step = s.step ?? p.start ?? 'avail';
+    const dark = s.dark ?? !!p.dark;
+    const expert = s.expert ?? p.expert ?? false;
+    const preview = !!s.preview;
+    const go = (st) => () => this.setState({ step: st });
+    const pills = { avail: ['Update available', 'info'], down: ['Downloading', 'acc'], ready: ['Verified by Brax', 'ver'], bad: ['Signature not valid', 'risk'], done: ['Up to date', 'ok'], later: ['Update waiting', 'info'] };
+    return {
+      themeCls: dark ? 'dark' : '', dark, expert,
+      setExpert: (v) => this.setState({ expert: v }),
+      title: step === 'done' ? 'Updated. Rolled forward, not locked in.' : 'Your tool. Your rules.',
+      isAvail: step === 'avail', isDown: step === 'down', isReady: step === 'ready', isBad: step === 'bad', isDone: step === 'done', isLater: step === 'later',
+      upPill: pills[step][0], upCls: pills[step][1],
+      version: step === 'done' ? '1.5.0' : '1.4.2',
+      next: go(order[Math.min(order.indexOf(step) + 1, 3)]),
+      later: go('later'), retry: go('avail'), badSig: go('bad'), rollback: go('later'),
+      liCls: dark ? '' : 'on', daCls: dark ? 'on' : '',
+      setLight: () => this.setState({ dark: false }), setDark: () => this.setState({ dark: true }),
+      exCls: expert ? 'acc' : '', exLabel: expert ? 'On for this session' : 'Off',
+      stCls: preview ? '' : 'on', prCls: preview ? 'on' : '',
+      setStable: () => this.setState({ preview: false }), setPreview: () => this.setState({ preview: true }),
+      chHint: preview ? 'Preview: earlier builds, still signed by Brax. Expect rough edges.' : 'Stable: releases tested on hardware.'
+    };
+  }
+}
+</script>
+</body>
+</html>
