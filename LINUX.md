@@ -61,7 +61,7 @@ Replug the phone after installing the rules.
 ## SP Flash Tool setup
 
 The factory partitions backup reads proinfo, nvcfg, nvdata, nvram, protect1, protect2
-and persist (about 235 MB, about 1-2 minutes) through SP Flash Tool v6. It is
+and persist (about 241 MB / 230 MiB, about 1-2 minutes) through SP Flash Tool v6. It is
 read-only and the dump is never written back to a phone.
 
 1. Extract the Linux v6 build as a whole folder. The app finds it automatically in
@@ -74,7 +74,11 @@ read-only and the dump is never written back to a phone.
    port is accessible, and replug the phone.
 
 iodéOS phones restart into download mode by themselves over ADB. On Ubuntu Touch the
-app asks for a manual restart: hold Power until the phone turns off. The dump is
+app asks for a manual restart: hold Power until the phone turns off. SP Flash reads the
+first phone that enters download mode, so on Ubuntu Touch the backup is refused unless
+that phone is the only one connected. On iodéOS the Bluetooth MAC read over ADB before
+the restart must match the one in the dump, otherwise nothing is saved as a verified
+backup. The dump is
 saved in `~/BraxDeviceToolkit/dumps/<record>/` (owner-only permissions) with a
 manifest and a sha256 per partition.
 
