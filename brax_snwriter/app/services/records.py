@@ -4,12 +4,17 @@ Scope follows the phone's firmware profile: only the record families the profile
 service implements are captured or restored. In this beta that is the IMEI, which is read and
 written through the engine's IMEI transaction (inspect_imeis / write_assigned: identity re-check,
 journal backup, readback). A restore is then verified by restarting the phone and reading again.
+
+iodéOS has no service mode: its identity is backed up read-only over ADB (adb_identity) into a
+snapshot with source "adb", which can never be restored. The history also lists the factory
+partitions backups saved by services/dump.py under dumps/<record>.
 """
 import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from brax_snwriter import adb_identity
 from brax_snwriter.advanced_records import save_snapshot, serial_text
 from brax_snwriter.app.jobs import JobCancelled
 from brax_snwriter.app.paths import new_record_path
@@ -29,12 +34,33 @@ BLANK_IMEI_RECORD = b'\xff' * 10
 _STAMP = '%Y%m%dT%H%M%SZ'
 BACKUP_STEPS = ('Enter service mode', 'Read identity', 'Save backup', 'Back to normal')
 RESTORE_STEPS = ('Enter service mode', 'Write & read back', 'Restart & verify', 'Back to normal')
+ADB_BACKUP_STEPS = ('Read identity', 'Save backup')
+ADB_OPERATIONS = ['imei', 'serial', 'bt_mac']
+IODEOS_RESTORE_REFUSAL = 'Restore is not available on iodéOS: it has no service mode.'
+
+
+def mask_imei(value):
+    """An IMEI as the activity log may show it: only its last 4 digits."""
+    return '…' + str(value)[-4:] if value else '(none)'
+
+
+def mask_mac(value):
+    """A MAC address as the activity log may show it: only its last byte."""
+    return '…:' + str(value)[-2:] if value else '(none)'
+
+
+def _is_iodeos(device):
+    try:
+        return profile_for(device).name == 'iodeos'
+    except ValueError:
+        return False
 
 
 def identity_support(device):
     """Whether identity backup/restore can run on a device snapshot, and why not."""
     def refused(reason):
-        return {'supported': False, 'reason': reason, 'operations': [], 'restart_needed': False}
+        return {'supported': False, 'reason': reason, 'method': None, 'operations': [], 'restart_needed': False,
+                'restore_supported': False}
     if not device:
         return refused('Connect a BraX3 to back up its identity.')
     if not device.get('supported'):
@@ -43,12 +69,17 @@ def identity_support(device):
         profile = profile_for(device)
     except ValueError:
         return refused('The OS build of this phone is not recognised, so its identity records are not touched.')
+    if profile.name == 'iodeos':
+        # No service mode: a read-only backup over ADB. IODEOS.operations stays empty (nothing writable).
+        return {'supported': True, 'reason': None, 'method': 'adb', 'operations': list(ADB_OPERATIONS),
+                'restart_needed': False, 'restore_supported': False}
     operations = sorted(profile.operations & IMPLEMENTED)
     if not operations:
         return refused(f'Identity backup is not yet verified on {profile.label}.')
     if platform_refusal(profile):
         return refused(platform_refusal(profile))
-    return {'supported': True, 'reason': None, 'operations': operations, 'restart_needed': not profile.adb}
+    return {'supported': True, 'reason': None, 'method': 'meta', 'operations': operations,
+            'restart_needed': not profile.adb, 'restore_supported': True}
 
 
 def _require_support(device):
@@ -68,6 +99,12 @@ def _imei(snapshot, index):
 def _fields(snapshot):
     """(field, operation, label, value or None) for each identity value in a backup."""
     fields = []
+    if snapshot.get('source') == 'adb':
+        values = snapshot.get('values') or {}
+        return [('serial', 'serial', 'Serial number', snapshot.get('serial') or None),
+                ('imei1', 'imei', 'IMEI · SIM 1', values.get('imei1') or None),
+                ('imei2', 'imei', 'IMEI · SIM 2', values.get('imei2') or None),
+                ('bt_mac', 'bt_mac', 'Bluetooth MAC', values.get('bt_mac') or None)]
     if 'product' in snapshot:
         value = serial_text(bytes.fromhex(snapshot['product']))
         fields.append(('serial', 'serial', 'Serial number', None if value.startswith('(') else value))
@@ -84,6 +121,8 @@ def snapshot_values(snapshot):
 
 def build_plan(record_id, snapshot, device, include_identity):
     """What a restore of this backup to this device would write and leave out (no phone access)."""
+    if snapshot.get('source') == 'adb' or _is_iodeos(device):
+        raise ValueError(IODEOS_RESTORE_REFUSAL)
     support = _require_support(device)
     same = snapshot.get('serial') == device['serial']
     restore, skip = [], []
@@ -118,7 +157,30 @@ def _created(name, path):
     return stamp.isoformat()
 
 
-def _summary(snapshot):
+def _read_checked(payload_path, sha_path):
+    """(parsed JSON object or None, whether its sha256 file matches)."""
+    try:
+        payload = payload_path.read_bytes()
+        data = json.loads(payload)
+    except (OSError, ValueError):
+        return None, False
+    if not isinstance(data, dict):
+        return None, False
+    try:
+        expected = sha_path.read_text(encoding='ascii').strip()
+    except (OSError, ValueError):
+        expected = None
+    return data, hashlib.sha256(payload).hexdigest() == expected
+
+
+def _dump_summary(manifest):
+    macs = manifest.get('macs') if isinstance(manifest.get('macs'), dict) else {}
+    partitions = manifest.get('partitions') if isinstance(manifest.get('partitions'), dict) else {}
+    return {'Wi-Fi MAC': macs.get('wifi_mac') or '(unknown)', 'Bluetooth MAC': macs.get('bt_mac') or '(unknown)',
+            'Partitions': str(len(partitions))}
+
+
+def snapshot_summary(snapshot):
     return {label: value or '(empty)' for _, _, label, value in _fields(snapshot)}
 
 
@@ -141,11 +203,17 @@ class RecordsService:
             snapshot, verified = self._read(folder)
             found.append({'id': folder.name, 'kind': 'identity', 'serial': (snapshot or {}).get('serial'),
                           'created': _created(folder.name, payload_path), 'verified': verified,
-                          'path': str(folder), 'values': _summary(snapshot) if snapshot else {}})
+                          'path': str(folder), 'values': snapshot_summary(snapshot) if snapshot else {}})
+        for manifest_path in (self._root / 'dumps').glob('*/manifest.json'):
+            folder = manifest_path.parent
+            manifest, verified = _read_checked(manifest_path, folder / 'manifest.sha256')
+            found.append({'id': folder.name, 'kind': 'dump', 'serial': (manifest or {}).get('serial'),
+                          'created': _created(folder.name, manifest_path), 'verified': verified,
+                          'path': str(folder), 'values': _dump_summary(manifest) if manifest else {}})
         return sorted(found, key=lambda r: (r['created'], r['id']), reverse=True)
 
     def latest_identity(self, serial):
-        return next((r for r in self.list() if r['serial'] == serial), None)
+        return next((r for r in self.list() if r['kind'] == 'identity' and r['serial'] == serial), None)
 
     def identity_values(self, record_id):
         """{field: value or None} of a verified backup."""
@@ -154,16 +222,7 @@ class RecordsService:
     @staticmethod
     def _read(folder):
         """(snapshot or None, checksum verified)."""
-        try:
-            payload = (folder / 'snapshot.json').read_bytes()
-            snapshot = json.loads(payload)
-        except (OSError, ValueError):
-            return None, False
-        try:
-            expected = (folder / 'snapshot.sha256').read_text(encoding='ascii').strip()
-        except OSError:
-            expected = None
-        return snapshot, hashlib.sha256(payload).hexdigest() == expected
+        return _read_checked(folder / 'snapshot.json', folder / 'snapshot.sha256')
 
     def _load(self, record_id):
         folder = self._snapshots / str(record_id)
@@ -177,14 +236,39 @@ class RecordsService:
     # --- backup -----------------------------------------------------------------------------
 
     def backup_identity(self, ctx, device):
-        """Read-only: enter META, read the identity records, save them, return to normal."""
-        _require_support(device)  # IMEI is the only family implemented, so it is always in scope
+        """Read-only: enter META, read the identity records, save them, return to normal.
+
+        On iodéOS (method 'adb') the identity is read over ADB instead; the phone does not restart.
+        """
+        support = _require_support(device)  # IMEI is the only META family implemented: always in scope
         profile = profile_for(device)
         serial = device['serial']
         if ctx.cancelled:
             raise JobCancelled()
+        if support['method'] == 'adb':
+            return self._backup_adb(ctx, device, profile, serial)
         with service_mode_hint():  # a failure may leave the phone in service mode
             return self._backup(ctx, device, profile, serial)
+
+    def _backup_adb(self, ctx, device, profile, serial):
+        adb = self._adb_path()
+        if not adb:
+            raise ValueError('ADB was not found. Set it up on the PC Setup screen first.')
+        ctx.step(ADB_BACKUP_STEPS[0])
+        read = adb_identity.read_identity(adb, serial)
+        ctx.log({'msg': f'Identity read over ADB: IMEI SIM 1 {mask_imei(read["imei1"])}, '
+                        f'SIM 2 {mask_imei(read["imei2"])}, Bluetooth MAC {mask_mac(read["bt_mac"])}',
+                 'level': 'info'})
+        if ctx.cancelled:
+            raise JobCancelled()
+        snapshot = {'serial': read['serial'], 'fingerprint': read['fingerprint'], 'profile': profile.name,
+                    'source': 'adb',
+                    'values': {'imei1': read['imei1'], 'imei2': read['imei2'], 'bt_mac': read['bt_mac']}}
+        ctx.step(ADB_BACKUP_STEPS[1])
+        folder = Path(save_snapshot(snapshot, new_record_path(self._snapshots)))
+        ctx.log({'msg': f'Identity backup saved: {folder}', 'level': 'ok'})
+        return {'record_id': folder.name, 'path': str(folder), 'serial': serial,
+                'values': snapshot_summary(snapshot), 'method': 'adb', 'normal_confirmed': True}
 
     def _backup(self, ctx, device, profile, serial):
         ctx.step(BACKUP_STEPS[0])
@@ -200,8 +284,8 @@ class RecordsService:
         ctx.log({'msg': f'Identity backup saved: {folder}', 'level': 'ok'})
         ctx.step(BACKUP_STEPS[3])
         normal = leave_meta(ctx, port, device, profile, self._adb_path())
-        return {'record_id': folder.name, 'path': str(folder), 'serial': serial, 'values': _summary(snapshot),
-                'normal_confirmed': normal['normal_confirmed']}
+        return {'record_id': folder.name, 'path': str(folder), 'serial': serial,
+                'values': snapshot_summary(snapshot), 'method': 'meta', 'normal_confirmed': normal['normal_confirmed']}
 
     # --- restore ----------------------------------------------------------------------------
 
@@ -221,7 +305,8 @@ class RecordsService:
         if not plan['restore']:
             raise nothing_written('Nothing to restore: every value in this backup is left out for this phone')
         with nothing_written_on_error():
-            _require_support(device)
+            if _require_support(device)['method'] != 'meta':
+                raise ValueError(IODEOS_RESTORE_REFUSAL)
         if ctx.cancelled:
             return {'cancelled': True, 'restored': [], 'written': False}
         profile = profile_for(device)

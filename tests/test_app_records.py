@@ -51,6 +51,14 @@ def snapshot(serial=SERIAL, first=IMEI1, second=IMEI2):
             'imeis': {str(i): data.hex() for i, data in imei_records(first, second).items()}}
 
 
+BT_MAC = 'D8:3E:EF:00:00:B3'
+
+
+def adb_snapshot(serial=SERIAL, imei2=IMEI2, bt_mac=BT_MAC):
+    return {'serial': serial, 'fingerprint': profiles.IODEOS.fingerprint, 'profile': 'iodeos', 'source': 'adb',
+            'values': {'imei1': IMEI1, 'imei2': imei2, 'bt_mac': bt_mac}}
+
+
 def values_of(records):
     out = {}
     for i, data in records.items():
@@ -119,6 +127,34 @@ class RecordsListTests(RecordsTestBase):
         self.assertIsNone(self.service.latest_identity('BX3UNKNOWN000000'))
 
 
+class DumpListingTests(RecordsTestBase):
+    def dump(self, name, manifest, tamper=False):
+        folder = self.root / 'dumps' / name
+        folder.mkdir(parents=True)
+        payload = json.dumps(manifest, sort_keys=True).encode()
+        (folder / 'manifest.json').write_bytes(payload)
+        (folder / 'manifest.sha256').write_text('0' * 64 if tamper else hashlib.sha256(payload).hexdigest())
+        return folder
+
+    def test_records_list_includes_dumps(self):
+        self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        manifest = {'serial': SERIAL, 'macs': {'wifi_mac': 'D8:3E:EF:00:00:23', 'bt_mac': BT_MAC},
+                    'partitions': {name: {'size': 1, 'sha256': '0' * 64} for name in ('proinfo', 'nvdata')}}
+        folder = self.dump('20261201T100000Z-bbbbbbbbbbbb', manifest)
+        self.dump('20261115T100000Z-cccccccccccc', dict(manifest, macs=None), tamper=True)
+        (self.root / 'dumps' / '20261120T100000Z-dddddddddddd').mkdir()  # failed dump: no manifest
+        listed = self.service.list()
+        self.assertEqual([(r['id'], r['kind'], r['verified']) for r in listed],
+                         [('20261201T100000Z-bbbbbbbbbbbb', 'dump', True),
+                          ('20261115T100000Z-cccccccccccc', 'dump', False),
+                          ('20261101T100000Z-aaaaaaaaaaaa', 'identity', True)])
+        self.assertEqual(listed[0]['values'], {'Wi-Fi MAC': 'D8:3E:EF:00:00:23', 'Bluetooth MAC': BT_MAC,
+                                               'Partitions': '2'})
+        self.assertEqual((listed[0]['serial'], Path(listed[0]['path'])), (SERIAL, folder))
+        self.assertEqual(listed[1]['values']['Wi-Fi MAC'], '(unknown)')
+        self.assertEqual(self.service.latest_identity(SERIAL)['id'], '20261101T100000Z-aaaaaaaaaaaa')
+
+
 class RestorePlanTests(RecordsTestBase):
     def test_restore_same_serial_plan(self):
         record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
@@ -177,8 +213,40 @@ class RestorePlanTests(RecordsTestBase):
 
     def test_plan_refused_on_iodeos(self):
         record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
-        with self.assertRaisesRegex(ValueError, 'Identity backup is not yet verified on iodéOS'):
+        with self.assertRaisesRegex(ValueError, '^Restore is not available on iodéOS: it has no service mode.$'):
             self.service.restore_plan(record, iode_device(), False)
+
+    def test_restore_plan_refuses_adb_snapshot(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', adb_snapshot(SERIAL))
+        for device in (ut_device(), iode_device()):
+            with self.assertRaisesRegex(ValueError, '^Restore is not available on iodéOS: it has no service mode.$'):
+                self.service.restore_plan(record, device, False)
+
+
+class AdbSnapshotTests(RecordsTestBase):
+    def test_iodeos_support_is_adb_backup_only(self):
+        self.assertEqual(self.service.support(iode_device()),
+                         {'supported': True, 'reason': None, 'method': 'adb',
+                          'operations': ['imei', 'serial', 'bt_mac'], 'restart_needed': False,
+                          'restore_supported': False})
+        self.assertEqual(profiles.IODEOS.operations, frozenset())
+        meta_support = self.service.support(ut_device())
+        self.assertEqual((meta_support['method'], meta_support['restore_supported']), ('meta', True))
+        refused = self.service.support(None)
+        self.assertEqual((refused['supported'], refused['method'], refused['restore_supported']),
+                         (False, None, False))
+
+    def test_adb_snapshot_fields_and_listing(self):
+        self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        self.save('20261201T100000Z-bbbbbbbbbbbb', adb_snapshot(SERIAL))
+        self.assertEqual(records_module.snapshot_values(adb_snapshot(SERIAL)),
+                         {'serial': SERIAL, 'imei1': IMEI1, 'imei2': IMEI2, 'bt_mac': BT_MAC})
+        latest = self.service.latest_identity(SERIAL)
+        self.assertEqual(latest['id'], '20261201T100000Z-bbbbbbbbbbbb')
+        self.assertEqual(latest['values'], {'Serial number': SERIAL, 'IMEI · SIM 1': IMEI1,
+                                            'IMEI · SIM 2': IMEI2, 'Bluetooth MAC': BT_MAC})
+        self.assertEqual(len(self.service.list()), 2)
+        self.assertEqual(self.service.identity_values('20261201T100000Z-bbbbbbbbbbbb')['bt_mac'], BT_MAC)
 
 
 class EngineFakes:
@@ -241,11 +309,50 @@ class BackupTests(RecordsTestBase):
         with self.assertRaisesRegex(OSError, 'port busy.*hold the power button'):
             self.service.backup_identity(FakeCtx(), ut_device())
 
-    def test_backup_refused_on_iodeos(self):
+    def test_adb_backup_saves_snapshot_without_meta(self):
         fakes = EngineFakes(self, [])
-        with self.assertRaisesRegex(ValueError, 'Identity backup is not yet verified on iodéOS'):
-            self.service.backup_identity(FakeCtx(), iode_device())
+        self.service = RecordsService(self.root, adb_path=lambda: '/opt/adb')
+        read = {'serial': SERIAL, 'fingerprint': profiles.IODEOS.fingerprint, 'imei1': IMEI1, 'imei2': None,
+                'bt_mac': BT_MAC}
+        ctx = FakeCtx()
+        with mock.patch.object(records_module.adb_identity, 'read_identity', return_value=read) as reader:
+            result = self.service.backup_identity(ctx, iode_device())
+        reader.assert_called_once_with('/opt/adb', SERIAL)
         fakes.mocks['enter_meta'].assert_not_called()
+        fakes.mocks['leave_meta'].assert_not_called()
+        self.assertEqual(ctx.steps, ['Read identity', 'Save backup'])
+        self.assertEqual(ctx.restart_flags, [])
+        folder = Path(result['path'])
+        self.assertEqual(folder.parent, self.root / 'snapshots')
+        payload = (folder / 'snapshot.json').read_bytes()
+        self.assertEqual((folder / 'snapshot.sha256').read_text(), hashlib.sha256(payload).hexdigest())
+        self.assertEqual(json.loads(payload), {'serial': SERIAL, 'fingerprint': profiles.IODEOS.fingerprint,
+                                               'profile': 'iodeos', 'source': 'adb',
+                                               'values': {'imei1': IMEI1, 'imei2': None, 'bt_mac': BT_MAC}})
+        self.assertEqual((result['method'], result['normal_confirmed']), ('adb', True))
+        self.assertEqual(result['values']['IMEI · SIM 1'], IMEI1)
+        logged = ' '.join(entry['msg'] for entry in ctx.logs)
+        self.assertNotIn(IMEI1, logged)
+        self.assertNotIn(BT_MAC, logged)
+        self.assertIn('7518', logged)
+        self.assertEqual(self.service.latest_identity(SERIAL)['id'], folder.name)
+
+    def test_adb_backup_needs_adb(self):
+        with self.assertRaisesRegex(ValueError, 'ADB was not found'):
+            self.service.backup_identity(FakeCtx(), iode_device())
+
+    def test_adb_backup_read_failure_saves_nothing(self):
+        self.service = RecordsService(self.root, adb_path=lambda: '/opt/adb')
+        with mock.patch.object(records_module.adb_identity, 'read_identity',
+                               side_effect=ValueError('ADB did not answer in time')):
+            with self.assertRaisesRegex(ValueError, 'ADB did not answer'):
+                self.service.backup_identity(FakeCtx(), iode_device())
+        self.assertEqual(self.service.list(), [])
+
+    def test_restore_refused_on_iodeos_even_with_a_plan(self):
+        plan = {'needs_legal_ack': False, 'device': iode_device(), 'restore': [{'field': 'imei1', 'value': IMEI1}]}
+        with self.assertRaisesRegex(NothingWritten, 'no service mode'):
+            self.service.restore(FakeCtx(), plan, False)
 
     def test_backup_refused_on_unsupported_device(self):
         fakes = EngineFakes(self, [])

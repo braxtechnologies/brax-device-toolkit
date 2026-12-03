@@ -147,10 +147,27 @@ class AppApiTests(unittest.TestCase):
 
     def test_records_support_follows_selected_device(self):
         support = self.api.records_support()
-        self.assertFalse(support['supported'])
-        self.assertIn('Identity backup is not yet verified on iodéOS', support['reason'])
+        self.assertEqual((support['supported'], support['method'], support['restore_supported']),
+                         (True, 'adb', False))
         self.api.select_device('BX3TEST000000002')
-        self.assertTrue(self.api.records_support()['supported'])
+        support = self.api.records_support()
+        self.assertEqual((support['supported'], support['method'], support['restore_supported']),
+                         (True, 'meta', True))
+
+    def test_mock_iodeos_adb_backup(self):
+        self.assertIsNone(self.api.latest_identity('BX3TEST000000001'))
+        self.api.start_job('records.backup', {})
+        job = self.wait_job()
+        self.assertEqual(job['state'], 'done', job['error'])
+        self.assertEqual((job['result']['method'], job['result']['normal_confirmed']), ('adb', True))
+        steps = [e['step'] for e in self.bus.history() if e['type'] == 'job' and e['step']]
+        self.assertEqual(list(dict.fromkeys(steps)), ['Read identity', 'Save backup'])
+        self.assertFalse(any(e['awaiting_restart'] for e in self.bus.history() if e['type'] == 'job'))
+        latest = self.api.latest_identity('BX3TEST000000001')
+        self.assertEqual(latest['values']['Bluetooth MAC'], 'D8:3E:EF:00:00:B3')
+        with self.assertRaises(ApiError) as ctx:
+            self.api.records_restore_plan(latest['id'], False)
+        self.assertIn('Restore is not available on iodéOS', ctx.exception.message)
 
     def test_mock_records_backup_and_restore(self):
         self.api.select_device('BX3TEST000000002')

@@ -17,8 +17,9 @@ from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
 from brax_snwriter.app.services import identity as identity_jobs
 from brax_snwriter.app.services.identity import VERIFY_STEPS, WRITE_STEPS, IdentityService, check_write
 from brax_snwriter.app.services.meta import nothing_written
-from brax_snwriter.app.services.records import (BACKUP_STEPS, RESTORE_STEPS, build_plan, check_confirmed,
-                                                identity_support, snapshot_values)
+from brax_snwriter.app.services.records import (ADB_BACKUP_STEPS, BACKUP_STEPS, RESTORE_STEPS, build_plan,
+                                                check_confirmed, identity_support, snapshot_summary,
+                                                snapshot_values)
 from brax_snwriter.imei import encode_record
 
 MOCK_DEVICE = {
@@ -62,6 +63,7 @@ SCENARIOS = {
 }
 MOCK_RECOVERY = {'job_id': 'mock00000001', 'kind': 'identity.write', 'started': '2026-12-03T09:41:52+00:00',
                  'record_dir': None}
+MOCK_WIFI_MAC, MOCK_BT_MAC = 'D8:3E:EF:00:00:23', 'D8:3E:EF:00:00:B3'
 JOB_KINDS = ('read_info', 'write_identity', 'restore', 'flash')
 STEP_SECONDS = 0.3
 
@@ -144,6 +146,11 @@ def _snapshot(serial, first, second):
             'imeis': imeis}
 
 
+def _adb_snapshot(serial):
+    return {'serial': serial, 'fingerprint': profiles.IODEOS.fingerprint, 'profile': 'iodeos', 'source': 'adb',
+            'values': {'imei1': '490154203237518', 'imei2': '356938035643809', 'bt_mac': MOCK_BT_MAC}}
+
+
 class MockRecords:
     """In-memory identity backups; plans use the real rules."""
 
@@ -161,7 +168,7 @@ class MockRecords:
 
     def list(self):
         rows = [{'id': rid, 'kind': 'identity', 'serial': snap['serial'], 'created': created, 'verified': True,
-                 'path': f'~/BraxDeviceToolkit/snapshots/{rid}', 'values': {}}
+                 'path': f'~/BraxDeviceToolkit/snapshots/{rid}', 'values': snapshot_summary(snap)}
                 for rid, (created, snap) in self._records.items()]
         return sorted(rows, key=lambda r: r['created'], reverse=True)
 
@@ -176,10 +183,11 @@ class MockRecords:
             raise ValueError(f'No identity backup {record_id}')
         return build_plan(record_id, self._records[record_id][1], device, include_identity)
 
-    def add(self, serial):
+    def add(self, serial, method='meta'):
         now = datetime.now(timezone.utc).replace(microsecond=0)
         rid = now.strftime('%Y%m%dT%H%M%SZ') + '-mock' + now.strftime('%H%M%S%f')[:8]
-        self._records[rid] = (now.isoformat(), _snapshot(serial, '490154203237518', '356938035643809'))
+        snap = _adb_snapshot(serial) if method == 'adb' else _snapshot(serial, '490154203237518', '356938035643809')
+        self._records[rid] = (now.isoformat(), snap)
         return rid
 
 
@@ -202,11 +210,20 @@ def _records_jobs(records, monitor, step_seconds):
         support = identity_support(device)
         if not support['supported']:
             raise ValueError(support['reason'])
+        if support['method'] == 'adb':  # iodéOS: read over ADB, no restart
+            _steps(ctx, ADB_BACKUP_STEPS, step_seconds)
+            if ctx.cancelled:
+                raise JobCancelled()
+            ctx.log({'msg': 'Identity read over ADB: IMEI SIM 1 …7518, SIM 2 …3809, '
+                            'Bluetooth MAC …:B3 (simulated)'})
+            rid = records.add(device['serial'], 'adb')
+            return {'record_id': rid, 'serial': device['serial'], 'method': 'adb', 'normal_confirmed': True,
+                    'values': snapshot_summary(records._records[rid][1])}
         restart_at = BACKUP_STEPS[:1] if support['restart_needed'] else ()
         _steps(ctx, BACKUP_STEPS, step_seconds, restart_at)
         if ctx.cancelled:
             raise JobCancelled()
-        return {'record_id': records.add(device['serial']), 'normal_confirmed': False}
+        return {'record_id': records.add(device['serial']), 'method': 'meta', 'normal_confirmed': False}
 
     def restore(ctx, params):
         check_confirmed(params)
