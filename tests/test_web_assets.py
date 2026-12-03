@@ -94,11 +94,25 @@ class WebAssetsTests(unittest.TestCase):
                        'awaiting_restart', "'not_available'", 'Choose SP Flash package…',
                        'Factory partitions backup', 'Factory partitions',
                        'Reads the identity over USB debugging; the phone does not restart.',
-                       'Nothing was saved as a verified backup. Partial files are in the dump folder.'):
+                       'Nothing was saved as a verified backup. Partial files are in the dump folder.',
+                       'job.restart_requested', 'job.record_dir', 'identity_check', "'bt_mac_matched'",
+                       "'single_phone'", 'Only this phone may be connected.'):
             self.assertIn(needle, backup, needle)
+        # The Power hint after a cancel follows the restart the backend reports, not the step reached.
+        self.assertNotIn("at >= 1 ? ' If the phone does not restart", backup)
         for step in ('Prepare SP Flash Tool', 'Restart to download mode', 'Read partitions', 'Verify & save',
                      'Back to normal'):
             self.assertIn(f"'{step}'", backup, step)
+
+    def test_restart_hint_has_no_made_up_download_countdown(self):
+        hint = (WEB / 'js' / 'components' / 'RestartHint.js').read_text(encoding='utf-8')
+        self.assertNotIn('download: 180', hint)
+        self.assertIn("mode === 'download'", hint)
+
+    def test_store_documents_the_dump_job_fields(self):
+        store = (WEB / 'js' / 'store.js').read_text(encoding='utf-8')
+        for field in ('restart_requested', 'record_dir'):
+            self.assertIn(field, store, field)
 
     def test_identity_screen_branches_on_adb(self):
         identity = (WEB / 'js' / 'screens' / 'Identity.js').read_text(encoding='utf-8')
@@ -120,7 +134,10 @@ class WebAssetsTests(unittest.TestCase):
         for method in ('dump_support', 'dump_inspect_package', 'pick_package', 'start_job', 'cancel_job',
                        'records_list', 'records_restore_plan'):
             self.assertRegex(mock, rf'\b{method}: async', method)
-        for needle in ("'records.dump'", "method: 'adb'", 'D8:3E:EF:00:00:23', 'D8:3E:EF:00:00:B3', 'spflash_tool'):
+        for needle in ("'records.dump'", "method: 'adb'", 'D8:3E:EF:00:00:23', 'D8:3E:EF:00:00:B3', 'spflash_tool',
+                       'restart_requested', 'record_dir', 'identity_check',
+                       'Unplug every other phone before this backup: SP Flash reads the first phone that enters '
+                       'download mode.'):
             self.assertIn(needle, mock, needle)
 
     def test_fonts_are_open(self):

@@ -87,8 +87,11 @@ bridge.on('devices', (event) => {
   setState({ devices, device, adb_error: event.adb_error || null });
 });
 // A job event carries id, kind, state, step, done, total, result, error, awaiting_restart (the job
-// waits for the user to restart the phone by hand; the screens show RestartHint) and, once finished,
-// nothing_written / recovery_required.
+// waits for the user to restart the phone by hand; the screens show RestartHint), restart_requested
+// (the phone was restarted, or the user asked to, during the job; it stays set once the job ends, so
+// the Backup screen shows the Power hint only then), record_dir (the job's record folder, set when it
+// ends: a failed dump's partial folder) and, once finished, nothing_written / recovery_required.
+// The whole event is kept as state.job.
 bridge.on('job', (event) => {
   setState({ job: event });
   // A finished job may have left or removed the recovery lock or an unverified identity write.

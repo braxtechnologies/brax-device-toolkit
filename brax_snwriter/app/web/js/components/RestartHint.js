@@ -5,9 +5,10 @@ import { useEffect, useState } from '../../vendor/hooks.mjs';
 import { html } from '../html.js';
 import { Note } from './Note.js';
 
-// Must match the boot_meta_from_preloader timeout in device_connection.py and, for download
-// mode, the connect_timeout of spflash_dump.run_dump.
-const RESTART_SECONDS = { service: 120, download: 180 };
+// Must match the boot_meta_from_preloader timeout in device_connection.py. Download mode shows no
+// countdown: SP Flash Tool's connect timeout (spflash_dump.run_dump) runs from the tool's start, not
+// from this prompt, which may come later (after a failed adb reboot), so a number here would be wrong.
+const SERVICE_SECONDS = 120;
 
 function Countdown({ seconds }) {
   const [left, setLeft] = useState(seconds);
@@ -20,11 +21,15 @@ function Countdown({ seconds }) {
 }
 
 export function RestartHint({ job, mode = 'service' }) {
-  const why = mode === 'download'
-    ? 'SP Flash Tool catches the phone in download mode while it starts, then reads it.'
-    : 'Ubuntu Touch enters service mode only while it starts, so the toolkit catches it then.';
+  if (mode === 'download') {
+    return html`
+      <${Note} tone="warn" title="Restart the phone yourself now.">
+        Hold the power button until the phone restarts and leave the cable in. SP Flash Tool catches the phone in
+        download mode while it starts, then reads it.<//>`;
+  }
   return html`
     <${Note} tone="warn" title="Restart the phone yourself now.">
-      Hold the power button until the phone restarts and leave the cable in. ${why} Waiting <${Countdown}
-        key=${`${job.id}-${job.step}`} seconds=${RESTART_SECONDS[mode] || RESTART_SECONDS.service} /> more.<//>`;
+      Hold the power button until the phone restarts and leave the cable in. Ubuntu Touch enters service mode only
+      while it starts, so the toolkit catches it then. Waiting <${Countdown}
+        key=${`${job.id}-${job.step}`} seconds=${SERVICE_SECONDS} /> more.<//>`;
 }

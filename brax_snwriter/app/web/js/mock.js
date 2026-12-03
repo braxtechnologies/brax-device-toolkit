@@ -60,6 +60,8 @@ const STEP_MS = 900;
 const IODEOS_RESTORE = 'Restore is not available on iodéOS: it has no service mode.';
 const TOOL_MISSING = 'SP Flash Tool not found — set its folder in Settings.';
 const MANUAL_RESTART = 'Restart the phone now: hold Power until it turns off, then it starts again.';
+// Must match ONLY_THIS_PHONE in app/services/dump.py.
+const ONLY_THIS_PHONE = 'Unplug every other phone before this backup: SP Flash reads the first phone that enters download mode.';
 
 function scenario() {
   const name = new URLSearchParams(window.location.search).get('mock') || 'normal';
@@ -166,8 +168,11 @@ export function createMockApi(emit) {
     const id = Math.random().toString(16).slice(2, 14).padEnd(12, '0');
     const token = { cancelled: false };
     cancel = { id, token };
+    // restart_requested and record_dir as in app/jobs.py: the first stays set once the job ends, the
+    // second is filled in when it ends.
     state.job = { type: 'job', id, kind, state: 'running', step: null, done: null, total: null, result: null, error: null,
-      awaiting_restart: false };
+      awaiting_restart: false, restart_requested: false, record_dir: null };
+    let recordDir = null;
     emitJob();
     log(`Started ${kind}`);
     const ctx = {
@@ -178,6 +183,8 @@ export function createMockApi(emit) {
       },
       progress(done, total) { state.job.done = done; state.job.total = total; emitJob(); },
       restart(on) { state.job.awaiting_restart = on; emitJob(); },
+      restartRequested() { state.job.restart_requested = true; emitJob(); },
+      setRecordDir(path) { recordDir = path; },
     };
     (async () => {
       try {
@@ -196,6 +203,7 @@ export function createMockApi(emit) {
         }
       }
       state.job.awaiting_restart = false;
+      state.job.record_dir = recordDir;
       cancel = null;
       emitJob();
     })();
@@ -230,10 +238,16 @@ export function createMockApi(emit) {
     const support = dumpSupport();
     ctx.step(DUMP_STEPS[0]);
     if (!support.supported) throw { message: support.reason };
+    // A phone restarted by hand must be the only one connected (SP Flash reads the first one it sees).
+    if (support.restart_needed && state.devices.length !== 1) throw { message: ONLY_THIS_PHONE };
     const pkg = inspect(params && params.package);
     log(pkg.warning, 'warn');
     await ctx.sleep();
+    const started = new Date();
+    const id = `${stamp(started)}-mockdump${String(started.getTime()).slice(-4)}`;
+    ctx.setRecordDir(`~/BraxDeviceToolkit/dumps/${id}`);
     ctx.step(DUMP_STEPS[1]);
+    ctx.restartRequested();
     if (support.restart_needed) {
       log(`${MANUAL_RESTART} (simulated)`, 'warn');
       ctx.restart(true);
@@ -255,9 +269,10 @@ export function createMockApi(emit) {
     }
     ctx.step(DUMP_STEPS[3]);
     await ctx.sleep();
+    const identityCheck = support.restart_needed ? 'single_phone' : 'bt_mac_matched';
+    if (identityCheck === 'bt_mac_matched') log(`The dump matches the selected phone (Bluetooth MAC …:${BT_MAC.slice(-2)}) (simulated)`, 'ok');
     log(`Factory MACs: Wi-Fi …:${WIFI_MAC.slice(-2)}, Bluetooth …:${BT_MAC.slice(-2)} (simulated)`);
     const now = new Date();
-    const id = `${stamp(now)}-mockdump${String(now.getTime()).slice(-4)}`;
     const serial = state.device.serial;
     records.unshift({ id, kind: 'dump', serial, created: now.toISOString().replace(/\.\d+Z$/, '+00:00'), verified: true,
       path: `~/BraxDeviceToolkit/dumps/${id}`,
@@ -268,7 +283,7 @@ export function createMockApi(emit) {
     for (const part of names) partitions[part] = { size: PARTITIONS[part], sha256: fakeSha(`${id}/${part}`) };
     return { record_id: id, path: `~/BraxDeviceToolkit/dumps/${id}`, partitions,
       macs: { wifi_mac: WIFI_MAC, bt_mac: BT_MAC }, package_verified: false,
-      normal_confirmed: support.restart_needed ? null : true };
+      normal_confirmed: support.restart_needed ? null : true, identity_check: identityCheck };
   }
 
   async function restore(ctx) {

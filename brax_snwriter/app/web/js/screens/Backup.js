@@ -26,6 +26,14 @@ const LATER = 'Coming in a later 0.1.0-beta build.';
 // Must match IODEOS_RESTORE_REFUSAL in app/services/records.py.
 const IODEOS_RESTORE = 'Restore is not available on iodéOS: it has no service mode.';
 const TOOL_MISSING = 'SP Flash Tool not found — set its folder in Settings';
+// Must match POWER_HINT in app/services/dump.py.
+const POWER_HINT = 'If the phone does not restart by itself, hold Power for 10–15 s.';
+// How the dump was tied to the selected phone (identity_check in app/services/dump.py).
+const IDENTITY_CHECK = {
+  'bt_mac_matched': 'Bluetooth MAC matches the phone',
+  'single_phone': 'Only phone connected',
+  'unavailable': 'Not checked',
+};
 
 /** An identity backup read over ADB (iodéOS): only those carry a Bluetooth MAC. It can't be restored. */
 function isAdbSnapshot(r) {
@@ -57,9 +65,10 @@ function stepsFor(job, support) {
   return STEPS[job.kind];
 }
 
-// The dump folder of a failed factory partitions backup, if the job event names one.
+// The dump folder of a failed or cancelled factory partitions backup, if the job event names one
+// (job.record_dir; the folder holds FAILED.txt and is never listed as a backup).
 function failedDumpFolder(job) {
-  const path = job.path || job.record_dir || (job.result && job.result.path);
+  const path = job.record_dir || (job.result && job.result.path);
   return path ? `dumps/${baseName(path)}` : null;
 }
 
@@ -81,6 +90,7 @@ function DumpResult({ result }) {
         <dl class="kv sm" style="margin: 0">
           <span class="k">Wi-Fi MAC</span><span>${macs ? html`<span class="v">${macs.wifi_mac}</span>` : 'Not decoded'}</span>
           <span class="k">Bluetooth MAC</span><span>${macs ? html`<span class="v">${macs.bt_mac}</span>` : 'Not decoded'}</span>
+          <span class="k">Phone check</span><span>${IDENTITY_CHECK[result.identity_check] || 'Not checked'}</span>
           <span class="k">Folder</span><span><span class="v" style="white-space: normal">${folder}</span></span>
         </dl>
         <div class="row"><button type="button" class="btn ghost s" onClick=${() => openFolder(folder)}>Open folder</button></div>
@@ -105,24 +115,36 @@ function DumpProgress({ job }) {
     </div>`;
 }
 
-function DumpEnd({ job, at }) {
+// The Power hint follows job.restart_requested: only a phone that was restarted (or asked to be)
+// can be left in download mode.
+function powerHint(job) {
+  return job.restart_requested && !String(job.error || '').includes(POWER_HINT) ? ` ${POWER_HINT}` : '';
+}
+
+function OpenFailedFolder({ job }) {
+  const folder = failedDumpFolder(job);
+  return folder ? html`<div class="row"><button type="button" class="btn ghost s" onClick=${() => openFolder(folder)}>Open folder</button></div>` : null;
+}
+
+function DumpEnd({ job }) {
   const result = job.result || {};
   if (job.state === 'failed') {
-    const folder = failedDumpFolder(job);
     return html`
-      <${Note} tone="risk" title="Stopped.">${failure(job)} ${at >= 1
+      <${Note} tone="risk" title="Stopped.">${failure(job)} ${job.record_dir
         ? 'Nothing was saved as a verified backup. Partial files are in the dump folder.'
-        : 'Nothing was saved as a verified backup.'} Nothing was written to the phone.<//>
-      ${folder ? html`<div class="row"><button type="button" class="btn ghost s" onClick=${() => openFolder(folder)}>Open folder</button></div>` : null}`;
+        : 'Nothing was saved as a verified backup.'} Nothing was written to the phone.${powerHint(job)}<//>
+      <${OpenFailedFolder} job=${job} />`;
   }
   if (job.state === 'cancelled') {
     return html`<${Note} tone="warn" title="Cancelled.">Nothing on the phone was changed and nothing was saved as a verified
-      backup.${at >= 1 ? ' If the phone does not restart by itself, hold Power for 10–15 s.' : ''}<//>`;
+      backup.${powerHint(job)}<//>
+      <${OpenFailedFolder} job=${job} />`;
   }
   if (job.state !== 'done') return null;
   return html`
     <${Note} tone="ok" title="Factory partitions saved.">The 7 partitions were read and their checksums saved. Nothing was
       written to the phone.${result.package_verified === false ? ' The SP Flash package was not verified against a checksum.' : ''}${
+      result.identity_check === 'unavailable' ? ' The dump could not be matched to this phone by its Bluetooth MAC; check the MACs below.' : ''}${
       result.normal_confirmed === true ? ' The phone started normally again.'
         : result.normal_confirmed === false ? ' Check that the phone has started normally.'
           : ' Check on the phone screen that it starts normally.'}<//>
@@ -144,7 +166,7 @@ function JobPanel({ job, support, onCancel, onDismiss }) {
       <${Stepper} steps=${steps} current=${current} failedAt=${failedAt} />
       ${dump && running ? html`<${DumpProgress} job=${job} />` : null}
       ${running && job.awaiting_restart ? html`<${RestartHint} job=${job} mode=${dump ? 'download' : 'service'} />` : null}
-      ${dump ? html`<${DumpEnd} job=${job} at=${at} />` : null}
+      ${dump ? html`<${DumpEnd} job=${job} />` : null}
       ${!dump && job.state === 'failed' ? html`
         <${Note} tone="risk" title=${job.nothing_written ? 'Stopped. Nothing was written to the phone.' : 'Stopped.'}>${failure(job)}${job.recovery_required
           ? ' The phone may have been changed; keep the backups and resolve it on the Recovery screen.' : ''}<//>` : null}
@@ -275,7 +297,7 @@ function DumpCard({ support, tool, latest, pkg, busy, onPackage, onBackup }) {
       ${error ? html`<${Note} tone="risk">${error}<//>` : null}
       ${pkg ? html`<${PackageInfo} pkg=${pkg} />` : null}
       <span class="sp"></span>
-      ${support && support.restart_needed ? html`<span class="xs t4">You will be asked to restart the phone: it enters download mode only while starting.</span>` : null}
+      ${support && support.restart_needed ? html`<span class="xs t4">You will be asked to restart the phone: it enters download mode only while starting. Only this phone may be connected.</span>` : null}
       <div class="row">
         <button type="button" class=${`btn s ${ready ? '' : 'off'}`} disabled=${!ready} onClick=${onBackup}>Back up now · about 2 min</button>
       </div>
@@ -490,7 +512,8 @@ export function Backup() {
         onConfirm=${() => { setConfirmDump(false); start('records.dump', { package: pkg.path }); }}>
         <span class="sm">The phone restarts into download mode${dumpSupport && dumpSupport.restart_needed
           ? ' (you restart it when asked)' : ''}, the partitions are read, which takes about 1–2 minutes, then the phone
-          restarts normally. Leave the cable in until it has finished.</span>
+          restarts normally. Leave the cable in until it has finished.${dumpSupport && dumpSupport.restart_needed
+          ? ' Only this phone may be connected.' : ''}</span>
       <//>` : null}
     ${view === 'history' ? html`<${History} records=${records} onRestore=${toRestore} />` : null}
     ${view === 'restore' ? html`
