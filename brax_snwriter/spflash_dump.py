@@ -83,9 +83,30 @@ def find_tool(configured='', *, data_root=None, home=None):
     return None
 
 
-def _search_folders(home, data_root):
-    """Auto-detection looks only in places the user owns, never in shared folders like C:\\."""
-    folders = _subfolders(Path(home) / 'Programs', '*') + _subfolders(home, 'SP_Flash_Tool*')
+def _local_appdata(home):
+    """%LOCALAPPDATA% when it lies inside the user's home, else <home>\\AppData\\Local."""
+    fallback = Path(home) / 'AppData' / 'Local'
+    configured = os.environ.get('LOCALAPPDATA')
+    if configured:
+        try:
+            if Path(home).resolve() in Path(configured).resolve().parents:
+                return Path(configured)
+        except OSError:
+            pass
+    return fallback
+
+
+def _search_folders(home, data_root, *, windows=IS_WINDOWS):
+    """Auto-detection looks only in places the user owns, never in shared folders like C:\\.
+
+    Everywhere: ~/Programs/*, ~/SP_Flash_Tool* and <data root>/tools/*. On Windows also
+    %LOCALAPPDATA%\\Programs\\* and %USERPROFILE%\\Downloads\\SP_Flash_Tool*.
+    """
+    home = Path(home)
+    folders = _subfolders(home / 'Programs', '*') + _subfolders(home, 'SP_Flash_Tool*')
+    if windows:
+        folders += (_subfolders(_local_appdata(home) / 'Programs', '*')
+                    + _subfolders(home / 'Downloads', 'SP_Flash_Tool*'))
     if data_root:
         folders += _subfolders(Path(data_root) / 'tools', '*')
     return folders
@@ -130,6 +151,7 @@ def _wanted_member(name):
 
 
 def _extract(zip_path, dest):
+    """Extracts the package parts into a fresh temporary folder, then renames it to ``dest``."""
     with zipfile.ZipFile(zip_path) as z:
         members = z.infolist()
         bad = [m.filename for m in members if _unsafe_member(m.filename)]
@@ -148,7 +170,15 @@ def _extract(zip_path, dest):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(member) as src, open(target, 'xb') as out:
                     shutil.copyfileobj(src, out, _CHUNK)
-            os.replace(work, dest)
+            try:
+                os.replace(work, dest)
+            except OSError:
+                # Another inspection of the same zip finished first (each extracts into its own
+                # temporary folder): use its folder once it checks out as a package.
+                if not Path(dest).is_dir():
+                    raise
+                shutil.rmtree(work, ignore_errors=True)
+                _locate(dest)
         except BaseException:
             shutil.rmtree(work, ignore_errors=True)
             raise

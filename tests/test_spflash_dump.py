@@ -10,6 +10,7 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 from xml.etree import ElementTree
 
 from brax_snwriter import spflash_dump
@@ -129,6 +130,39 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(again['flash_xml'], info['flash_xml'])
         self.assertEqual(marker.stat().st_mtime, 1)
 
+    def test_concurrent_inspect_into_the_same_cache_folder(self):
+        # Two inspections of one zip both extract; the one that loses the rename uses the winner's folder.
+        zpath = self.tmp / 'iode-7.10-20261127-brax3-spflash.zip'
+        make_zip(zpath)
+        real_replace = os.replace
+        raced = []
+
+        def racing(src, dst):
+            if not raced:
+                raced.append(dst)
+                spflash_dump._extract(zpath, dst)  # the other inspection finishes first
+            return real_replace(src, dst)
+        with mock.patch.object(spflash_dump.os, 'replace', side_effect=racing):
+            info = spflash_dump.inspect_package(str(zpath), str(self.cache))
+        self.assertTrue(raced)
+        self.assertTrue(Path(info['flash_xml']).is_file())
+        self.assertEqual([p.name for p in self.cache.iterdir()], [Path(raced[0]).name])  # no temp folder left
+
+    def test_failed_cache_rename_without_a_finished_folder_raises(self):
+        zpath = self.tmp / 'iode-7.10-20261127-brax3-spflash.zip'
+        make_zip(zpath)
+        with mock.patch.object(spflash_dump.os, 'replace', side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(OSError, 'disk full'):
+                spflash_dump.inspect_package(str(zpath), str(self.cache))
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+        def broken_winner(src, dst):
+            Path(dst).mkdir()  # a folder appeared, but it is not a usable package
+            raise OSError('exists')
+        with mock.patch.object(spflash_dump.os, 'replace', side_effect=broken_winner):
+            with self.assertRaisesRegex(ValueError, 'not an SP Flash package'):
+                spflash_dump.inspect_package(str(zpath), str(self.cache))
+
     def test_inspect_package_md5_sidecar_and_none(self):
         zpath = self.tmp / 'ubuntu-touch-brax3-spflash.zip'
         make_zip(zpath)
@@ -235,6 +269,23 @@ class VerifyAndFindTests(unittest.TestCase):
         self.assertEqual(searched, [home / 'Programs' / 'a', home / 'SP_Flash_Tool_x', data / 'tools' / 'b'])
         self.assertEqual(spflash_dump._search_folders(home, None),
                          [home / 'Programs' / 'a', home / 'SP_Flash_Tool_x'])
+
+    def test_find_tool_windows_user_places(self):
+        home = self.tmp / 'home'
+        local = home / 'AppData' / 'Local'
+        elsewhere = self.tmp / 'shared'
+        for folder in (local / 'Programs' / 'SP_Flash_Tool_v6', home / 'Downloads' / 'SP_Flash_Tool_v6.2228',
+                       home / 'Downloads' / 'other', elsewhere / 'Programs' / 'x'):
+            folder.mkdir(parents=True)
+        expected = [local / 'Programs' / 'SP_Flash_Tool_v6', home / 'Downloads' / 'SP_Flash_Tool_v6.2228']
+        with mock.patch.dict(os.environ, {'LOCALAPPDATA': str(local)}):
+            self.assertEqual(spflash_dump._search_folders(home, None, windows=True), expected)
+            self.assertEqual(spflash_dump._search_folders(home, None, windows=False), [])
+        # A LOCALAPPDATA outside the user's home is not searched; the home's own AppData\Local is.
+        with mock.patch.dict(os.environ, {'LOCALAPPDATA': str(elsewhere)}):
+            self.assertEqual(spflash_dump._search_folders(home, None, windows=True), expected)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(spflash_dump._search_folders(home, None, windows=True), expected)
 
 
 FAKE_TOOL = textwrap.dedent('''\
