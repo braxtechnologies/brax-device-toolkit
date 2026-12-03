@@ -1,0 +1,297 @@
+"""Factory partitions backup: a read-only SP Flash Tool readback into dumps/<record>.
+
+The vendor SP Flash Tool reads the factory partitions (spflash_dump.FACTORY_PARTITIONS) while the
+phone is in download mode. The tool waits for the phone; this job restarts it there with
+`adb reboot` (or asks the user to restart it by hand on firmware without ADB). The config holds
+only reads and a final reboot, and the engine refuses anything else, so nothing is ever written to
+the phone. The job is registered as read-only, so it leaves no recovery lock.
+
+The record folder holds the partition images, the tool's own output (spflash.log, never the
+activity log), the generated config, manifest.json and manifest.sha256.
+"""
+import json
+import hashlib
+import os
+import subprocess
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from brax_snwriter import nv_macs, spflash_dump
+from brax_snwriter.app.jobs import JobCancelled
+from brax_snwriter.app.paths import new_record_path
+from brax_snwriter.app.services.meta import monitor_paused, profile_for
+from brax_snwriter.app.services.records import mask_mac
+from brax_snwriter.app.services.selection import selected_device
+from brax_snwriter.platform_support import IS_WINDOWS, NO_WINDOW
+from brax_snwriter.serial_record import _save_exclusive
+
+TITLE = 'Factory partitions backup'
+DUMP_STEPS = ('Prepare SP Flash Tool', 'Restart to download mode', 'Read partitions', 'Verify & save',
+              'Back to normal')
+REBOOT_DELAY = 5        # seconds after the tool starts before `adb reboot`
+BOOT_TIMEOUT = 180      # seconds to wait for the phone to finish starting again
+BOOT_POLL = 3
+ADB_TIMEOUT = 15
+POWER_HINT = 'If the phone does not restart by itself, hold Power for 10–15 s.'
+MANUAL_RESTART = 'Restart the phone now: hold Power until it turns off, then it starts again.'
+TOOL_MISSING = 'SP Flash Tool not found — set its folder in Settings.'
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def _with_hint(message):
+    message = str(message).rstrip()
+    if POWER_HINT in message:
+        return message
+    return f'{message.rstrip(".")}. {POWER_HINT}'
+
+
+class DumpService:
+    """Runs the factory partitions backup. Every phone-facing call can be replaced in tests."""
+
+    def __init__(self, data_root, adb_path=lambda: None, spflash_path=lambda: None, *, runner=subprocess.run,
+                 reboot_delay=REBOOT_DELAY, boot_timeout=BOOT_TIMEOUT, boot_poll=BOOT_POLL):
+        self._root = Path(data_root)
+        self._dumps = self._root / 'dumps'
+        self._adb_path = adb_path
+        self._spflash_path = spflash_path
+        self._runner = runner
+        self._reboot_delay = reboot_delay
+        self._boot_timeout = boot_timeout
+        self._boot_poll = boot_poll
+
+    def tool(self):
+        """The resolved SP Flash Tool launcher, or None."""
+        return self._spflash_path()
+
+    # --- support and package ----------------------------------------------------------------
+
+    def support(self, device):
+        """Whether the backup can run on a device snapshot, and why not."""
+        tool = self.tool()
+
+        def answer(reason, restart_needed=False):
+            return {'supported': reason is None, 'reason': reason, 'tool': tool,
+                    'partitions': list(spflash_dump.FACTORY_PARTITIONS), 'restart_needed': restart_needed}
+        if not device:
+            return answer('Connect a BraX3 to back up its factory partitions.')
+        if not device.get('supported'):
+            return answer(device.get('unsupported_reason') or 'This phone is not supported.')
+        try:
+            profile = profile_for(device)
+        except ValueError:
+            return answer('The OS build of this phone is not recognised.')
+        if not tool:
+            return answer(TOOL_MISSING, not profile.adb)
+        if profile.adb and not self._adb_path():
+            return answer('ADB was not found. Set it up on the PC Setup screen first.', False)
+        return answer(None, not profile.adb)
+
+    def inspect_package(self, path):
+        """The package description for the UI. Raises ValueError when it cannot be used."""
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError('Choose an SP Flash package first.')
+        info = spflash_dump.inspect_package(path.strip(), self._root / 'cache' / 'packages')
+        verified = info['verified']
+        return {'path': path.strip(), 'package_name': info['package_name'], 'os_hint': info['os_hint'],
+                'verified': verified, 'package_verified': verified is True,
+                'warning': None if verified else ('This package has no checksum file next to it, so it is '
+                                                  'not verified. The backup can still run.'),
+                'partitions': {name: info['partitions'][name] for name in spflash_dump.FACTORY_PARTITIONS},
+                'flash_xml': info['flash_xml'], 'scatter': info['scatter']}
+
+    # --- job --------------------------------------------------------------------------------
+
+    def run(self, ctx, device, package_path):
+        support = self.support(device)
+        if not support['supported']:
+            raise ValueError(support['reason'])
+        profile = profile_for(device)
+        serial = device['serial']
+        adb = self._adb_path() if profile.adb else None
+        tool = support['tool']
+        started = _now()
+
+        # 0: Prepare SP Flash Tool. Every refusal here comes before the phone is restarted.
+        ctx.step(DUMP_STEPS[0])
+        package = self.inspect_package(package_path)
+        if package['os_hint'] and package['os_hint'] != profile.name:
+            ctx.log({'msg': f'This package looks like it is for {package["os_hint"]}, but the phone runs '
+                            f'{profile.label}. Its partition sizes are used to check the backup.', 'level': 'warn'})
+        if not package['package_verified']:
+            ctx.log({'msg': package['warning'], 'level': 'warn'})
+        sizes = package['partitions']
+        names = list(sizes)
+        if ctx.cancelled:
+            raise JobCancelled()
+        out_dir = new_record_path(self._dumps)
+        out_dir.parent.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(mode=0o700)
+        os.chmod(out_dir, 0o700)
+        ctx.record_dir = out_dir
+        log_dir = out_dir / 'spflash-logs'
+        log_dir.mkdir(mode=0o700)
+        config_path = out_dir / 'spflash-config.xml'
+        config = spflash_dump.build_config(package['flash_xml'], str(out_dir), str(log_dir), names,
+                                           system_os='WINDOWS' if IS_WINDOWS else 'LINUX')
+        _save_exclusive(config_path, config.encode('utf-8'))
+        ctx.log({'msg': f'{TITLE}: saving into {out_dir}', 'level': 'info'})
+
+        # 1-2: Restart to download mode, Read partitions.
+        ctx.step(DUMP_STEPS[1])
+        self._read(ctx, tool, config_path, out_dir, log_dir, package['flash_xml'], profile, adb, serial, sizes)
+
+        # 3: Verify & save.
+        ctx.step(DUMP_STEPS[3])
+        outputs = spflash_dump.verify_outputs(out_dir, sizes)
+        try:
+            macs = nv_macs.decode(str(out_dir / 'nvdata.img'))
+        except Exception as exc:  # noqa: BLE001 - the MACs are a convenience; the images are the backup
+            macs = None
+            ctx.log({'msg': f'The factory MAC addresses could not be read from nvdata: {exc}', 'level': 'warn'})
+        manifest = {'serial': serial, 'fingerprint': device.get('fingerprint'), 'profile': profile.name,
+                    'package': {'path': package['path'], 'name': package['package_name'],
+                                'sha256_verified': package['package_verified']},
+                    'tool': str(tool), 'partitions': outputs, 'macs': macs, 'started': started, 'finished': _now()}
+        payload = json.dumps(manifest, indent=2, sort_keys=True).encode('utf-8')
+        _save_exclusive(out_dir / 'manifest.json', payload)
+        _save_exclusive(out_dir / 'manifest.sha256', hashlib.sha256(payload).hexdigest().encode('ascii'))
+        if macs:
+            ctx.log({'msg': f'Factory MACs: Wi-Fi {mask_mac(macs.get("wifi_mac"))}, '
+                            f'Bluetooth {mask_mac(macs.get("bt_mac"))}', 'level': 'info'})
+        ctx.log({'msg': f'{TITLE} saved: {len(outputs)} partitions in {out_dir}', 'level': 'ok'})
+
+        # 4: Back to normal.
+        ctx.step(DUMP_STEPS[4])
+        if adb:
+            normal = self._wait_normal(ctx, adb, serial)
+            if not normal:
+                ctx.log({'msg': f'The phone did not report a finished start within {self._boot_timeout:g} s. '
+                                f'Check its screen. {POWER_HINT}', 'level': 'warn'})
+        else:
+            normal = None
+            ctx.log({'msg': f'The phone restarts by itself. Normal start-up of {profile.label} cannot be '
+                            f'confirmed from this PC; check the phone screen. {POWER_HINT}', 'level': 'warn'})
+        return {'record_id': out_dir.name, 'path': str(out_dir), 'partitions': outputs, 'macs': macs,
+                'package_verified': package['package_verified'], 'normal_confirmed': normal}
+
+    def _read(self, ctx, tool, config_path, out_dir, log_dir, flash_xml, profile, adb, serial, sizes):
+        names = list(sizes)
+        total = sum(sizes.values()) or 1
+        state = {'done': 0, 'reading': False, 'restart_asked': False, 'waiting': False, 'shown': -1}
+        stop = threading.Event()
+        timer = []
+
+        def reading():
+            if state['reading']:
+                return
+            state['reading'] = True
+            if state['waiting']:
+                state['waiting'] = False
+                ctx.awaiting_restart(False)
+            ctx.log({'msg': 'The phone is in download mode; reading the factory partitions', 'level': 'info'})
+            ctx.step(DUMP_STEPS[2])
+
+        def report(percent):
+            """Overall progress weighted by partition size; every 5 % (each call is an activity line)."""
+            done = min(state['done'], len(names))
+            current = sizes[names[done]] * percent / 100 if done < len(names) else 0
+            overall = min(100, int(100 * (sum(sizes[n] for n in names[:done]) + current) / total))
+            if overall // 5 > state['shown'] // 5:
+                state['shown'] = overall
+                ctx.progress(overall, 100)
+
+        def on_progress(percent):
+            reading()
+            if state['done'] < len(names):
+                report(percent)
+
+        def on_partition_done(index):
+            reading()
+            state['done'] = index + 1
+            if index < len(names):
+                ctx.log({'msg': f'Read {names[index]} ({index + 1} of {len(names)})', 'level': 'info'})
+            report(0)
+
+        def reboot_later():
+            if stop.wait(self._reboot_delay) or ctx.cancelled:
+                return
+            state['restart_asked'] = True
+            ctx.log({'msg': 'Restarting the phone into download mode', 'level': 'info'})
+            try:
+                done = self._runner([adb, '-s', serial, 'reboot'], capture_output=True, text=True,
+                                    timeout=ADB_TIMEOUT, creationflags=NO_WINDOW)
+                failed = done.returncode != 0
+            except (OSError, subprocess.SubprocessError):
+                failed = True
+            if failed and not stop.is_set():
+                ctx.log({'msg': f'adb reboot failed. {MANUAL_RESTART}', 'level': 'warn'})
+                state['waiting'] = True
+                ctx.awaiting_restart(True)
+
+        def on_started():
+            if adb:
+                thread = threading.Thread(target=reboot_later, name='dump-adb-reboot', daemon=True)
+                timer.append(thread)
+                thread.start()
+            else:
+                state['restart_asked'] = state['waiting'] = True
+                ctx.log({'msg': MANUAL_RESTART, 'level': 'warn'})
+                ctx.awaiting_restart(True)
+
+        with open(out_dir / 'spflash.log', 'x', encoding='utf-8') as tool_log:
+            def on_line(text):
+                tool_log.write(text + '\n')
+                tool_log.flush()
+
+            try:
+                spflash_dump.run_dump(tool, config_path, out_dir=out_dir, flash_xml=flash_xml, log_dir=log_dir,
+                                      on_progress=on_progress, on_partition_done=on_partition_done,
+                                      should_cancel=lambda: ctx.cancelled, on_started=on_started, on_line=on_line)
+            except spflash_dump.DumpCancelled:
+                if state['restart_asked']:
+                    ctx.log({'msg': f'{TITLE} cancelled. {POWER_HINT}', 'level': 'warn'})
+                raise JobCancelled() from None
+            except spflash_dump.DumpError as exc:
+                raise spflash_dump.DumpError(_with_hint(exc)) from exc
+            finally:
+                stop.set()
+                for thread in timer:
+                    thread.join(timeout=ADB_TIMEOUT + 1)
+                if state['waiting']:
+                    ctx.awaiting_restart(False)
+
+    def _adb(self, adb, serial, *args):
+        try:
+            done = self._runner([adb, '-s', serial, 'shell', *args], capture_output=True, text=True,
+                                timeout=ADB_TIMEOUT, creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    def _wait_normal(self, ctx, adb, serial):
+        """True once the same phone reports a finished start over ADB, False after the timeout."""
+        deadline = time.monotonic() + self._boot_timeout
+        while not ctx.cancelled:
+            if (self._adb(adb, serial, 'getprop', 'sys.boot_completed') == '1'
+                    and self._adb(adb, serial, 'getprop', 'ro.serialno') == serial):
+                ctx.log({'msg': 'The phone is back in normal mode', 'level': 'ok'})
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(self._boot_poll)
+        return False
+
+
+def job_kinds(service, monitor):
+    """Registry entry for records.dump (read-only, so no recovery lock). Params: {'package': str}."""
+    def dump(ctx, params):
+        device = selected_device(monitor)
+        with monitor_paused(monitor):
+            return service.run(ctx, device, params.get('package'))
+
+    return {'records.dump': (dump, False)}

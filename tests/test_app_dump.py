@@ -1,0 +1,366 @@
+import hashlib
+import json
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from brax_snwriter import profiles, spflash_dump
+from brax_snwriter.app.bus import EventBus
+from brax_snwriter.app.devices import DeviceSnapshot
+from brax_snwriter.app.jobs import JobCancelled, JobRunner
+from brax_snwriter.app.services import dump as dump_module
+from brax_snwriter.app.services.dump import DUMP_STEPS, POWER_HINT, DumpService
+from brax_snwriter.app.services.records import RecordsService
+
+SERIAL = 'BX3IODEPHONE0001'
+SIZES = {name: 4096 * (i + 1) for i, name in enumerate(spflash_dump.FACTORY_PARTITIONS)}
+MACS = {'wifi_mac': 'D8:3E:EF:00:00:23', 'bt_mac': 'D8:3E:EF:00:00:B3'}
+FLASH_XML = ('<?xml version="1.0" encoding="UTF-8" ?>\n<flash-mode><dagent>DA_BR.bin</dagent>'
+             '<scatter>../MT6835_Android_scatter.xml</scatter></flash-mode>\n')
+
+
+def scatter_xml(sizes):
+    body = ''.join(f'<partition_index name="SYS{n}"><partition_name>{name}</partition_name>'
+                   f'<partition_size>{hex(size)}</partition_size></partition_index>'
+                   for n, (name, size) in enumerate(sizes.items()))
+    return f'<?xml version="1.0" encoding="utf-8"?>\n<root><storage_type name="UFS">{body}</storage_type></root>\n'
+
+
+def make_package(folder, sizes=SIZES, name='iode-7.10-20261127-brax3-spflash'):
+    package = Path(folder) / name
+    (package / 'download_agent').mkdir(parents=True)
+    (package / 'download_agent' / 'flash.xml').write_text(FLASH_XML)
+    (package / 'MT6835_Android_scatter.xml').write_text(scatter_xml(sizes))
+    return package
+
+
+def iode_device(**extra):
+    device = {'serial': SERIAL, 'mode': 'normal', 'model': 'BraX3', 'os_family': 'iodeos',
+              'fingerprint': profiles.IODEOS.fingerprint, 'profile': 'iodeos', 'supported': True,
+              'unsupported_reason': None, 'usb_location': '1-2', 'port': None}
+    device.update(extra)
+    return device
+
+
+def ut_device():
+    return iode_device(os_family='ubuntu-touch', fingerprint=profiles.UBUNTU_TOUCH.fingerprint,
+                       profile='ubuntu-touch')
+
+
+class FakeCtx:
+    def __init__(self):
+        self.steps, self.logs, self.progress_calls, self.restart_flags = [], [], [], []
+        self.record_dir, self.cancelled = None, False
+
+    def step(self, name):
+        self.steps.append(name)
+
+    def log(self, entry):
+        self.logs.append(entry)
+
+    def progress(self, done, total):
+        self.progress_calls.append((done, total))
+
+    def awaiting_restart(self, waiting):
+        self.restart_flags.append(waiting)
+
+
+class FakeAdb:
+    """subprocess.run stand-in for adb: records calls, reports a finished start."""
+
+    def __init__(self, boot_completed='1', reboot_code=0):
+        self.calls = []
+        self.boot_completed = boot_completed
+        self.reboot_code = reboot_code
+        self.rebooted = threading.Event()
+
+    def __call__(self, args, **kwargs):
+        self.calls.append(list(args))
+        if args[-1] == 'reboot':
+            self.rebooted.set()
+            return subprocess.CompletedProcess(args, self.reboot_code, '', '')
+        out = {'sys.boot_completed': self.boot_completed, 'ro.serialno': SERIAL}.get(args[-1], '')
+        return subprocess.CompletedProcess(args, 0, out + '\n', '')
+
+
+class FakeTool:
+    """run_dump stand-in: validates the config with the real checker, then acts like the tool."""
+
+    def __init__(self, test, adb, sizes=SIZES, wait_reboot=True, cancel_after_start=None, error=None):
+        self.test, self.adb, self.sizes = test, adb, sizes
+        self.wait_reboot, self.cancel_after_start, self.error = wait_reboot, cancel_after_start, error
+        self.events = []
+        self.called = False
+
+    def __call__(self, tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_partition_done,
+                 should_cancel, on_started=None, on_line=None, **kwargs):
+        self.called = True
+        self.test.assertEqual(spflash_dump._validate_config(config_path, out_dir, flash_xml, log_dir),
+                              len(spflash_dump.FACTORY_PARTITIONS))
+        on_started()
+        self.events.append('started')
+        if self.cancel_after_start:
+            self.cancel_after_start()
+            deadline = time.monotonic() + 2
+            while not should_cancel() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            raise spflash_dump.DumpCancelled('The factory partitions backup was cancelled.')
+        if self.wait_reboot:
+            self.test.assertTrue(self.adb.rebooted.wait(2), 'adb reboot was not sent')
+            self.events.append('rebooted')
+        on_line('connect brom successed.')
+        if self.error:
+            raise spflash_dump.DumpError(self.error)
+        for index, (name, size) in enumerate(self.sizes.items()):
+            for percent in (0, 50, 100):
+                on_line(f'{percent}% of data readback to PC(about 0.01M)')
+                on_progress(percent)
+            Path(out_dir, name + '.img').write_bytes(bytes([index]) * size)
+            on_line('CMD:READ-PARTITION command execute successed.')
+            on_partition_done(index)
+        on_line('CMD:REBOOT command execute successed.')
+
+
+class DumpTestBase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / 'data'
+        self.tool_path = Path(tmp.name) / 'tool' / 'SPFlashToolV6.sh'
+        self.tool_path.parent.mkdir()
+        self.tool_path.write_text('#!/bin/sh\n')
+        self.package = make_package(Path(tmp.name) / 'pkgs')
+        self.adb = FakeAdb()
+        self.service = self.make_service()
+        decode = mock.patch.object(dump_module.nv_macs, 'decode', return_value=dict(MACS))
+        self.decode = decode.start()
+        self.addCleanup(decode.stop)
+
+    def make_service(self, adb='/opt/adb'):
+        return DumpService(self.root, adb_path=lambda: adb, spflash_path=lambda: str(self.tool_path),
+                           runner=self.adb, reboot_delay=0.01, boot_timeout=1, boot_poll=0)
+
+    def fake_tool(self, **kwargs):
+        tool = FakeTool(self, self.adb, **kwargs)
+        patcher = mock.patch.object(dump_module.spflash_dump, 'run_dump', side_effect=tool)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return tool
+
+    def logged(self, ctx):
+        return ' | '.join(entry['msg'] for entry in ctx.logs)
+
+
+class DumpSupportTests(DumpTestBase):
+    def test_support(self):
+        support = self.service.support(iode_device())
+        self.assertEqual(support, {'supported': True, 'reason': None, 'tool': str(self.tool_path),
+                                   'partitions': list(spflash_dump.FACTORY_PARTITIONS), 'restart_needed': False})
+        self.assertTrue(self.service.support(ut_device())['restart_needed'])
+        self.assertFalse(self.service.support(None)['supported'])
+        self.assertFalse(self.service.support(iode_device(supported=False))['supported'])
+        no_tool = DumpService(self.root, adb_path=lambda: '/opt/adb', spflash_path=lambda: None)
+        refused = no_tool.support(iode_device())
+        self.assertEqual((refused['supported'], refused['tool']), (False, None))
+        self.assertIn('SP Flash Tool not found', refused['reason'])
+        self.assertIn('ADB', self.make_service(adb=None).support(iode_device())['reason'])
+
+    def test_inspect_package_folder_is_unverified(self):
+        info = self.service.inspect_package(str(self.package))
+        self.assertEqual((info['package_verified'], info['verified'], info['os_hint']), (False, None, 'iodeos'))
+        self.assertEqual(info['partitions'], SIZES)
+        self.assertTrue(info['warning'])
+
+    def test_inspect_zip_with_matching_sidecar_is_verified(self):
+        zip_path = self.package.parent / 'pkg.zip'
+        with zipfile.ZipFile(zip_path, 'w') as z:
+            for path in self.package.rglob('*'):
+                if path.is_file():
+                    z.write(path, path.relative_to(self.package.parent))
+        digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+        Path(str(zip_path) + '.sha256').write_text(digest + '  pkg.zip\n')
+        info = self.service.inspect_package(str(zip_path))
+        self.assertEqual((info['package_verified'], info['warning']), (True, None))
+        self.assertTrue((self.root / 'cache' / 'packages').is_dir())
+
+
+class DumpJobTests(DumpTestBase):
+    def test_dump_job_happy(self):
+        tool = self.fake_tool()
+        bus = EventBus()
+        runner = JobRunner(bus, self.root)
+        monitor = mock.Mock()
+        monitor.selected.return_value = DeviceSnapshot(**{k: iode_device().get(k) for k in
+                                                          DeviceSnapshot.__dataclass_fields__})
+        kinds = dump_module.job_kinds(self.service, monitor)
+        fn, mutating = kinds['records.dump']
+        self.assertFalse(mutating)
+        with mock.patch.object(JobRunner, '_write_marker') as marker:
+            runner.start('records.dump', lambda ctx: fn(ctx, {'package': str(self.package)}), mutating=mutating)
+            for _ in range(300):
+                if runner.current()['state'] != 'running':
+                    break
+                time.sleep(0.01)
+        job = runner.current()
+        self.assertEqual(job['state'], 'done', job['error'])
+        marker.assert_not_called()
+        self.assertFalse((self.root / 'recovery-required.json').exists())
+        monitor.pause.assert_called_once()
+        monitor.resume.assert_called_once()
+
+        result = job['result']
+        self.assertEqual(set(result), {'record_id', 'path', 'partitions', 'macs', 'package_verified',
+                                       'normal_confirmed'})
+        self.assertEqual((result['macs'], result['package_verified'], result['normal_confirmed']),
+                         (MACS, False, True))
+        folder = Path(result['path'])
+        self.assertEqual(folder.parent, self.root / 'dumps')
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        payload = (folder / 'manifest.json').read_bytes()
+        self.assertEqual((folder / 'manifest.sha256').read_text(), hashlib.sha256(payload).hexdigest())
+        manifest = json.loads(payload)
+        self.assertEqual((manifest['serial'], manifest['profile'], manifest['macs']), (SERIAL, 'iodeos', MACS))
+        self.assertEqual(manifest['package']['sha256_verified'], False)
+        self.assertEqual(manifest['tool'], str(self.tool_path))
+        for name, size in SIZES.items():
+            data = (folder / f'{name}.img').read_bytes()
+            self.assertEqual(manifest['partitions'][name], {'size': size, 'sha256': hashlib.sha256(data).hexdigest()})
+        self.assertEqual(result['partitions'], manifest['partitions'])
+        self.assertTrue({'started', 'finished', 'fingerprint'} <= set(manifest))
+        self.decode.assert_called_once_with(str(folder / 'nvdata.img'))
+
+        self.assertEqual(tool.events, ['started', 'rebooted'])
+        self.assertIn(['/opt/adb', '-s', SERIAL, 'reboot'], self.adb.calls)
+        self.assertLess(self.adb.calls.index(['/opt/adb', '-s', SERIAL, 'reboot']),
+                        self.adb.calls.index(['/opt/adb', '-s', SERIAL, 'shell', 'getprop', 'sys.boot_completed']))
+        log = (folder / 'spflash.log').read_text()
+        self.assertIn('connect brom successed.', log)
+        steps = [e['step'] for e in bus.history() if e['type'] == 'job' and e['step']]
+        self.assertEqual(list(dict.fromkeys(steps)), list(DUMP_STEPS))
+        activity = ' | '.join(e['msg'] for e in bus.history() if e['type'] == 'activity')
+        self.assertNotIn('readback to PC', activity)  # tool output goes to spflash.log only
+        self.assertNotIn('D8:3E:EF:00:00:B3', activity)
+        self.assertIn('…:B3', activity)
+        self.assertTrue(any('not verified' in e['msg'] and e['level'] == 'warn'
+                            for e in bus.history() if e['type'] == 'activity'))
+        listed = RecordsService(self.root).list()
+        self.assertEqual([(r['kind'], r['verified'], r['id']) for r in listed], [('dump', True, folder.name)])
+
+    def test_progress_is_weighted_and_monotonic(self):
+        self.fake_tool()
+        ctx = FakeCtx()
+        self.service.run(ctx, iode_device(), str(self.package))
+        done = [d for d, total in ctx.progress_calls]
+        self.assertEqual(done, sorted(done))
+        self.assertEqual(done[-1], 100)
+        self.assertLess(len(done), 30)
+
+    def test_dump_job_refuses_missing_partition_before_reboot(self):
+        package = make_package(self.package.parent / 'other',
+                               {k: v for k, v in SIZES.items() if k != 'persist'})
+        tool = self.fake_tool()
+        ctx = FakeCtx()
+        with self.assertRaisesRegex(ValueError, 'lacks factory partitions: persist'):
+            self.service.run(ctx, iode_device(), str(package))
+        self.assertFalse(tool.called)
+        self.assertEqual(self.adb.calls, [])
+        self.assertEqual(ctx.steps, [DUMP_STEPS[0]])
+        self.assertFalse((self.root / 'dumps').exists())
+
+    def test_dump_refuses_without_tool(self):
+        service = DumpService(self.root, adb_path=lambda: '/opt/adb', spflash_path=lambda: None, runner=self.adb)
+        with self.assertRaisesRegex(ValueError, 'SP Flash Tool not found'):
+            service.run(FakeCtx(), iode_device(), str(self.package))
+        self.assertEqual(self.adb.calls, [])
+
+    def test_os_hint_mismatch_warns(self):
+        self.fake_tool(wait_reboot=False)
+        package = make_package(self.package.parent / 'ut', name='ubuntu-touch-brax3-spflash')
+        ctx = FakeCtx()
+        self.service.run(ctx, iode_device(), str(package))
+        self.assertTrue(any(e['level'] == 'warn' and 'ubuntu-touch' in e['msg'] for e in ctx.logs))
+
+    def test_dump_job_without_adb_sets_awaiting_restart(self):
+        tool = self.fake_tool(wait_reboot=False)
+        ctx = FakeCtx()
+        result = self.service.run(ctx, ut_device(), str(self.package))
+        self.assertEqual(ctx.restart_flags, [True, False])
+        self.assertIn('Restart the phone now: hold Power until it turns off, then it starts again.', self.logged(ctx))
+        self.assertEqual(self.adb.calls, [])
+        self.assertIsNone(result['normal_confirmed'])
+        self.assertEqual(tool.events, ['started'])
+        self.assertEqual(ctx.steps, list(DUMP_STEPS))
+
+    def test_dump_cancel_raises_jobcancelled_with_hint(self):
+        ctx = FakeCtx()
+
+        def cancel():
+            self.assertTrue(self.adb.rebooted.wait(2))
+            ctx.cancelled = True
+        self.fake_tool(cancel_after_start=cancel)
+        with self.assertRaises(JobCancelled):
+            self.service.run(ctx, iode_device(), str(self.package))
+        self.assertIn(POWER_HINT, self.logged(ctx))
+        self.assertFalse(any(p.name == 'manifest.json' for p in (self.root / 'dumps').rglob('*')))
+
+    def test_cancel_before_reboot_does_not_reboot(self):
+        ctx = FakeCtx()
+        self.service = DumpService(self.root, adb_path=lambda: '/opt/adb', spflash_path=lambda: str(self.tool_path),
+                                   runner=self.adb, reboot_delay=0.3, boot_timeout=1, boot_poll=0)
+
+        def cancel():
+            ctx.cancelled = True
+        self.fake_tool(cancel_after_start=cancel)
+        with self.assertRaises(JobCancelled):
+            self.service.run(ctx, iode_device(), str(self.package))
+        time.sleep(0.4)
+        self.assertEqual(self.adb.calls, [])
+
+    def test_tool_error_gets_power_hint(self):
+        self.fake_tool(error='SP Flash Tool stopped with exit code 3.')
+        with self.assertRaises(spflash_dump.DumpError) as caught:
+            self.service.run(FakeCtx(), iode_device(), str(self.package))
+        self.assertIn('exit code 3', str(caught.exception))
+        self.assertTrue(str(caught.exception).endswith(POWER_HINT))
+
+    def test_failed_adb_reboot_asks_for_manual_restart(self):
+        self.adb.reboot_code = 1
+        self.fake_tool()
+        ctx = FakeCtx()
+        self.service.run(ctx, iode_device(), str(self.package))
+        self.assertEqual(ctx.restart_flags, [True, False])
+        self.assertIn('adb reboot failed', self.logged(ctx))
+
+    def test_dump_job_size_mismatch_fails_not_listed_verified(self):
+        self.fake_tool(sizes=dict(SIZES, nvram=SIZES['nvram'] - 1))
+        with self.assertRaisesRegex(spflash_dump.DumpError, 'nvram'):
+            self.service.run(FakeCtx(), iode_device(), str(self.package))
+        self.assertEqual(RecordsService(self.root).list(), [])
+
+    def test_mac_decode_failure_is_a_warning(self):
+        self.fake_tool()
+        self.decode.side_effect = ValueError('not an ext4 image')
+        ctx = FakeCtx()
+        result = self.service.run(ctx, iode_device(), str(self.package))
+        self.assertIsNone(result['macs'])
+        self.assertTrue(any(e['level'] == 'warn' and 'MAC' in e['msg'] for e in ctx.logs))
+        manifest = json.loads((Path(result['path']) / 'manifest.json').read_text())
+        self.assertIsNone(manifest['macs'])
+
+    def test_phone_not_back_in_time(self):
+        self.adb.boot_completed = ''
+        self.fake_tool()
+        self.service._boot_timeout = 0.05
+        ctx = FakeCtx()
+        result = self.service.run(ctx, iode_device(), str(self.package))
+        self.assertFalse(result['normal_confirmed'])
+        self.assertIn(POWER_HINT, self.logged(ctx))
+
+
+if __name__ == '__main__':
+    unittest.main()
