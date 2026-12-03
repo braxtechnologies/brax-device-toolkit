@@ -70,6 +70,26 @@ class JobRunnerTests(unittest.TestCase):
         self.assertFalse(done['awaiting_restart'])  # a finished job never waits for a restart
         self.assertFalse([e for e in self.bus.history() if e['type'] == 'job'][-1]['awaiting_restart'])
 
+    def test_awaiting_unlock_flag_is_sent_and_cleared_at_the_end(self):
+        gate, seen = threading.Event(), threading.Event()
+
+        def fn(ctx):
+            ctx.awaiting_unlock(True)
+            seen.set()
+            gate.wait(5)
+            raise RuntimeError('no restart')
+        self.runner.start('records.backup', fn, mutating=False)
+        self.assertTrue(seen.wait(5))
+        jobs = [e for e in self.bus.history() if e['type'] == 'job']
+        self.assertFalse(jobs[0]['awaiting_unlock'])
+        self.assertTrue(jobs[-1]['awaiting_unlock'])
+        self.assertTrue(self.runner.current()['awaiting_unlock'])
+        gate.set()
+        done = wait_finished(self.runner)
+        self.assertEqual(done['state'], 'failed')
+        self.assertFalse(done['awaiting_unlock'])  # a finished job never waits for an unlock
+        self.assertFalse([e for e in self.bus.history() if e['type'] == 'job'][-1]['awaiting_unlock'])
+
     def test_restart_requested_flag_is_sent_and_kept_after_the_end(self):
         gate, seen = threading.Event(), threading.Event()
 

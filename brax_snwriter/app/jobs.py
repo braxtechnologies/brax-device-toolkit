@@ -66,6 +66,13 @@ class JobContext:
         """Marks the job as waiting (or no longer waiting) for the user to restart the phone."""
         self._runner._update(self._job_id, awaiting_restart=bool(waiting), activity=None)
 
+    def awaiting_unlock(self, waiting):
+        """Marks the job as waiting (or no longer waiting) for the user to unlock the phone's screen.
+
+        An Ubuntu Touch phone with ADB restarts by itself, but only while its screen is unlocked.
+        """
+        self._runner._update(self._job_id, awaiting_unlock=bool(waiting), activity=None)
+
     def restart_requested(self):
         """Notes that the phone was restarted, or the user was asked to restart it, during this job.
 
@@ -107,11 +114,12 @@ class JobRunner:
             if mutating:
                 self._write_marker(job_id, kind, ctx)
             # awaiting_restart: the job waits for the user to restart the phone by hand.
+            # awaiting_unlock: the job waits for the user to unlock the phone, which then restarts by itself.
             # restart_requested: the phone was restarted (or the user asked to) during the job.
             # record_dir: the job's record folder, set when the job ends (a failed dump names it).
             self._job = {'type': 'job', 'id': job_id, 'kind': kind, 'state': 'running', 'step': None,
                          'done': None, 'total': None, 'result': None, 'error': None, 'awaiting_restart': False,
-                         'restart_requested': False, 'record_dir': None}
+                         'awaiting_unlock': False, 'restart_requested': False, 'record_dir': None}
             self._publish(f'Started {kind}')
         threading.Thread(target=self._run, args=(job_id, kind, fn, ctx, mutating), daemon=True).start()
         return job_id
@@ -175,7 +183,7 @@ class JobRunner:
                     note = f' (recovery marker could not be removed: {exc})'
             finally:
                 self._job.update(state=state, result=result, error=error, awaiting_restart=False,
-                                 record_dir=str(ctx.record_dir) if ctx.record_dir else None, **extra)
+                                 awaiting_unlock=False, record_dir=str(ctx.record_dir) if ctx.record_dir else None, **extra)
                 msg = {'done': f'Finished {kind}', 'cancelled': f'Cancelled {kind}'}.get(state) \
                     or f'Failed {kind}: {error}'
                 self._publish(msg + note, state)
