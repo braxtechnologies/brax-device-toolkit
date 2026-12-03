@@ -30,9 +30,9 @@ class AppApiTests(unittest.TestCase):
         window = FakeWindow()
         bus.attach(window)
         bus.emit({'type': 'c'})
-        self.assertEqual(window.calls, ['window.__bx_event({"type": "a"})',
-                                        'window.__bx_event({"type": "b"})',
-                                        'window.__bx_event({"type": "c"})'])
+        self.assertEqual(window.calls, ['window.__bx_event({"type": "a", "seq": 1})',
+                                        'window.__bx_event({"type": "b", "seq": 2})',
+                                        'window.__bx_event({"type": "c", "seq": 3})'])
         self.assertEqual([e['type'] for e in bus.history()], ['a', 'b', 'c'])
 
     def test_get_state_shape(self):
