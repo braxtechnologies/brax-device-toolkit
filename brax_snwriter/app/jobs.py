@@ -58,8 +58,9 @@ class JobContext:
     def step(self, name):
         self._runner._update(self._job_id, step=name, activity=name)
 
-    def progress(self, done, total):
-        self._runner._update(self._job_id, done=done, total=total, activity=f'{done}/{total}')
+    def progress(self, done, total, log=True):
+        """Updates the job's progress. With log=False only the job event is sent, no activity line."""
+        self._runner._update(self._job_id, done=done, total=total, activity=f'{done}/{total}' if log else None)
 
     def awaiting_restart(self, waiting):
         """Marks the job as waiting (or no longer waiting) for the user to restart the phone."""

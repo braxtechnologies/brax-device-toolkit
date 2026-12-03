@@ -76,7 +76,7 @@ class FakeCtx:
     def log(self, entry):
         self.logs.append(entry)
 
-    def progress(self, done, total):
+    def progress(self, done, total, log=True):
         pass
 
     def awaiting_restart(self, waiting):

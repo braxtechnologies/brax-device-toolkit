@@ -221,6 +221,19 @@ class JobRunnerTests(unittest.TestCase):
         self.assertTrue(any((e['done'], e['total']) == (1, 4) for e in jobs))
         self.assertEqual(jobs[-1]['state'], 'done')
 
+    def test_progress_without_log_sends_only_the_job_event(self):
+        def fn(ctx):
+            ctx.progress(1, 4)
+            ctx.progress(40, 100, log=False)
+            return {}
+        self.runner.start('read', fn, mutating=False)
+        wait_finished(self.runner)
+        jobs = [e for e in self.bus.history() if e['type'] == 'job']
+        self.assertTrue(any((e['done'], e['total']) == (40, 100) for e in jobs))
+        activity = [e['msg'] for e in self.bus.history() if e['type'] == 'activity']
+        self.assertIn('1/4', activity)  # the default keeps logging, as before
+        self.assertNotIn('40/100', activity)
+
     def test_events_written_to_activity_file(self):
         self.runner.start('read', lambda ctx: ctx.step('Reading') or {}, mutating=False)
         wait_finished(self.runner)
