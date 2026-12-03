@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prepare Brax Device Toolkit on Debian, Ubuntu or Linux Mint.
-# Creates .venv, installs pyserial, optionally installs udev rules and a menu entry.
+# Creates .venv, installs pyserial and pywebview (Qt), optionally installs udev rules and a menu entry.
 set -eu
 here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 python=${PYTHON:-python3}
@@ -8,7 +8,6 @@ python=${PYTHON:-python3}
 missing=""
 command -v "$python" >/dev/null 2>&1 || missing="$missing python3"
 "$python" -c 'import venv, ensurepip' 2>/dev/null || missing="$missing python3-venv"
-"$python" -c 'import tkinter' 2>/dev/null || missing="$missing python3-tk"
 if [ -n "$missing" ]; then
     echo "Missing:$missing"
     echo "Install with: sudo apt install$missing"
