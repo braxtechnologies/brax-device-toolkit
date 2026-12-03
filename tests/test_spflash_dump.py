@@ -1,4 +1,5 @@
 import hashlib
+import re
 import os
 import subprocess
 import sys
@@ -224,6 +225,17 @@ class VerifyAndFindTests(unittest.TestCase):
         first.write_text('x')
         self.assertEqual(spflash_dump.find_tool('', data_root=str(data), home=str(home)), str(first))
 
+    def test_find_tool_searches_only_home_and_data_root(self):
+        home = self.tmp / 'home'
+        data = self.tmp / 'data'
+        for folder in (home / 'Programs' / 'a', home / 'SP_Flash_Tool_x', home / 'other',
+                       data / 'tools' / 'b', self.tmp / 'SP_Flash_Tool_shared'):
+            folder.mkdir(parents=True)
+        searched = spflash_dump._search_folders(home, data)
+        self.assertEqual(searched, [home / 'Programs' / 'a', home / 'SP_Flash_Tool_x', data / 'tools' / 'b'])
+        self.assertEqual(spflash_dump._search_folders(home, None),
+                         [home / 'Programs' / 'a', home / 'SP_Flash_Tool_x'])
+
 
 FAKE_TOOL = textwrap.dedent('''\
     import os, subprocess, sys, time
@@ -287,7 +299,68 @@ class RunDumpTests(unittest.TestCase):
         return spflash_dump.run_dump(
             str(self.tool), str(self.config), on_progress=self.progress.append,
             on_partition_done=self.done.append, should_cancel=should_cancel,
-            on_started=lambda: self.started.append(time.monotonic()), popen=self.popen(*mode), **kwargs)
+            on_started=lambda: self.started.append(time.monotonic()), popen=self.popen(*mode),
+            out_dir=kwargs.pop('out_dir', str(self.tmp / 'img')), **kwargs)
+
+    def assert_refused(self, text, why=''):
+        self.config.write_text(text)
+        self.argvs.clear()
+        with self.assertRaises(DumpError, msg=why) as caught:
+            self.run_dump('ok')
+        self.assertNotIsInstance(caught.exception, DumpCancelled)
+        self.assertEqual(self.argvs, [], why)
+
+    def test_run_dump_refuses_bad_structure(self):
+        good = self.config.read_text()
+        read = '<READ-PARTITION version="1.0" partition="nvram"><target-file version="1.0" ' \
+               f'file_type="LOCAL_FILE" file_name="{self.tmp / "img" / "nvram.img"}"/></READ-PARTITION>'
+        cases = {
+            'second commands': good.replace('</cflashtool-config>', '<commands><REBOOT version="1.0" '
+                                            'action="COLD-RESET"/></commands></cflashtool-config>'),
+            'command at root': good.replace('</cflashtool-config>',
+                                            '<ERASE-PARTITION version="1.0" partition="nvram"/></cflashtool-config>'),
+            'command in general': good.replace('</general>', '<FORMAT version="1.0"/></general>'),
+            'commands in general': good.replace('</general>', '<commands/></general>'),
+            'command in connect-args': good.replace('<auth-file>', '<WRITE-EFUSE/><auth-file>'),
+            'child in log-info': good.replace('clean_hours="0"/>', 'clean_hours="0"><commands/></log-info>'),
+            'nested command': good.replace('</READ-PARTITION>', '<ERASE-PARTITION/></READ-PARTITION>', 1),
+            'outside out_dir (..)': good.replace(str(self.tmp / 'img' / 'proinfo.img'),
+                                                 str(self.tmp / 'img' / '..' / 'proinfo.img')),
+            'outside out_dir (relative)': good.replace(str(self.tmp / 'img' / 'proinfo.img'), '../proinfo.img'),
+            'outside out_dir (absolute)': good.replace(str(self.tmp / 'img' / 'proinfo.img'), '/etc/proinfo.img'),
+            'wrong basename': good.replace(str(self.tmp / 'img' / 'proinfo.img'), str(self.tmp / 'img' / 'x.img')),
+            'reboot action': good.replace('COLD-RESET', 'WARM-RESET'),
+            'reboot child': good.replace('action="COLD-RESET"/>', 'action="COLD-RESET"><x/></REBOOT>'),
+            'command after reboot': good.replace('</commands>', read + '</commands>'),
+            'no reboot': good.replace('<REBOOT version="1.0" action="COLD-RESET"/>', ''),
+            'only reboot': re.sub(r'<READ-PARTITION.*?</READ-PARTITION>\n', '', good),
+            'not allow-listed': good.replace('partition="proinfo"', 'partition="preloader"'),
+            'duplicate partition': good.replace('<REBOOT', read + '<REBOOT'),
+            'extra read attribute': good.replace('partition="proinfo"', 'partition="proinfo" offset="0"'),
+            'extra target attribute': good.replace('file_type="LOCAL_FILE"', 'file_type="LOCAL_FILE" x="1"', 1),
+            'file type': good.replace('file_type="LOCAL_FILE"', 'file_type="REMOTE"', 1),
+            'extra reboot attribute': good.replace('action="COLD-RESET"', 'action="COLD-RESET" x="1"'),
+            'two targets': good.replace('</READ-PARTITION>', '<target-file version="1.0" file_type="LOCAL_FILE" '
+                                        f'file_name="{self.tmp / "img" / "proinfo.img"}"/></READ-PARTITION>', 1),
+            'wrong root': good.replace('cflashtool-config', 'other-config'),
+        }
+        for why, text in cases.items():
+            self.assertNotEqual(text, good, why)
+            self.assert_refused(text, why)
+        self.config.write_text(good)
+        with self.assertRaises(DumpError):
+            self.run_dump('ok', out_dir=str(self.tmp / 'elsewhere'))
+
+    def test_is_connected(self):
+        yes = ('connect brom successed.', 'Connect BROM successed', 'connect da success',
+               'device connect: success')
+        no = ('connect brom START, connection options: ,', 'QObject::connect: signal not found in QThread',
+              'disconnect success', 'connect unsuccessful', 'reconnected successfully', 'connection success',
+              'enter DA mode successed.')
+        for line in yes:
+            self.assertTrue(spflash_dump._is_connected(line), line)
+        for line in no:
+            self.assertFalse(spflash_dump._is_connected(line), line)
 
     def test_run_dump_happy(self):
         self.assertIsNone(self.run_dump('ok', connect_timeout=20, total_timeout=60))

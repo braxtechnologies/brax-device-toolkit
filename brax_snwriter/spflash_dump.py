@@ -76,17 +76,19 @@ def find_tool(configured='', *, data_root=None, home=None):
         if path.is_file() and path.name.lower() in {n.lower() for n in TOOL_NAMES}:
             return str(path)
         return None
-    home = Path(home) if home else Path.home()
-    folders = _subfolders(home / 'Programs', '*') + _subfolders(home, 'SP_Flash_Tool*')
-    if data_root:
-        folders += _subfolders(Path(data_root) / 'tools', '*')
-    if IS_WINDOWS:
-        folders += _subfolders('C:/', 'SP_Flash_Tool*')
-    for folder in folders:
+    for folder in _search_folders(Path(home) if home else Path.home(), data_root):
         found = _match_tool(folder)
         if found:
             return found
     return None
+
+
+def _search_folders(home, data_root):
+    """Auto-detection looks only in places the user owns, never in shared folders like C:\\."""
+    folders = _subfolders(Path(home) / 'Programs', '*') + _subfolders(home, 'SP_Flash_Tool*')
+    if data_root:
+        folders += _subfolders(Path(data_root) / 'tools', '*')
+    return folders
 
 
 # ---------------------------------------------------------------- package
@@ -266,21 +268,84 @@ def build_config(flash_xml, out_dir, log_dir, partitions, *, system_os):
         '<REBOOT version="1.0" action="COLD-RESET"/></commands></cflashtool-config>\n')
 
 
-def _read_only_count(config_path):
-    """Number of partition reads in a config; anything but reads and one reboot is refused."""
+_GENERAL = ('connect-args', 'runtime-parameter', 'log-info')
+_CONNECT_ARGS = ('flash-xml', 'auth-file', 'cert-file', 'da-file')
+
+
+def _refuse(reason):
+    raise DumpError(f'The SP Flash config is not read-only; refusing to run it ({reason}).')
+
+
+def _exact_attrs(element, required, **values):
+    if set(element.attrib) != set(required):
+        _refuse(f'{element.tag} has attributes {sorted(element.attrib)}')
+    for key, value in values.items():
+        if element.get(key) != value:
+            _refuse(f'{element.tag} {key}={element.get(key)!r}')
+
+
+def _validate_config(config_path, out_dir):
+    """Number of partition reads in a config, checked against an exact allow-list.
+
+    The only shape accepted is the one ``build_config`` writes: ``general`` with
+    connection, runtime and log settings, then ``commands`` holding READ-PARTITION
+    for distinct allow-listed partitions into ``out_dir/<name>.img`` and one final
+    COLD-RESET REBOOT. Anything else is refused before the tool starts.
+    """
     try:
         root = ElementTree.parse(config_path).getroot()
     except (OSError, ElementTree.ParseError) as exc:
         raise DumpError(f'The SP Flash config cannot be read: {exc}') from None
-    commands = root.find('commands')
-    tags = [c.tag for c in commands] if commands is not None else []
-    reads = tags[:-1]
-    ok = (root.tag == 'cflashtool-config' and len(tags) >= 2 and tags[-1] == 'REBOOT'
-          and set(reads) == {'READ-PARTITION'}
-          and all(c.get('partition') in FACTORY_PARTITIONS for c in list(commands)[:-1]))
-    if not ok:
-        raise DumpError('The SP Flash config is not read-only; refusing to run it '
-                        f'(commands: {", ".join(tags) or "none"}).')
+    if root.tag != 'cflashtool-config':
+        _refuse(f'root is {root.tag}')
+    if [c.tag for c in root] != ['general', 'commands']:
+        _refuse('the root must hold only general and commands')
+    general, commands = list(root)
+    if sum(1 for _ in root.iter('commands')) != 1:
+        _refuse('more than one commands element')
+    tags = [c.tag for c in general]
+    if len(tags) != len(set(tags)) or not set(tags) <= set(_GENERAL):
+        _refuse(f'general holds {tags}')
+    for child in general:
+        allowed = _CONNECT_ARGS if child.tag == 'connect-args' else ()
+        inner = [c.tag for c in child]
+        if len(inner) != len(set(inner)) or not set(inner) <= set(allowed):
+            _refuse(f'{child.tag} holds {inner}')
+        if any(len(c) for c in child):
+            _refuse(f'{child.tag} has nested elements')
+
+    out_real = os.path.realpath(out_dir)
+    items = list(commands)
+    if not items or items[-1].tag != 'REBOOT':
+        _refuse('the last command must be a reboot')
+    reboot, reads = items[-1], items[:-1]
+    _exact_attrs(reboot, ('version', 'action'), action='COLD-RESET')
+    if len(reboot):
+        _refuse('REBOOT has nested elements')
+    if not reads:
+        _refuse('no partition reads')
+    seen = set()
+    for read in reads:
+        if read.tag != 'READ-PARTITION':
+            _refuse(f'command {read.tag}')
+        _exact_attrs(read, ('version', 'partition'))
+        name = read.get('partition')
+        if name not in FACTORY_PARTITIONS:
+            _refuse(f'partition {name!r} is not a factory partition')
+        if name in seen:
+            _refuse(f'partition {name} is read twice')
+        seen.add(name)
+        if [c.tag for c in read] != ['target-file']:
+            _refuse(f'READ-PARTITION {name} must hold exactly one target-file')
+        target = read[0]
+        _exact_attrs(target, ('version', 'file_type', 'file_name'), file_type='LOCAL_FILE')
+        if len(target):
+            _refuse('target-file has nested elements')
+        file_name = target.get('file_name')
+        if (not os.path.isabs(file_name)
+                or os.path.dirname(os.path.realpath(file_name)) != out_real
+                or os.path.basename(file_name) != name + '.img'):
+            _refuse(f'{name} would be saved outside the dump folder: {file_name}')
     return len(reads)
 
 
@@ -317,20 +382,27 @@ def _kill_tree(proc):
 
 def _is_connected(line):
     lower = line.lower()
-    return 'connect brom successed' in lower or ('connect' in lower and 'success' in lower)
+    if 'connect brom successed' in lower:
+        return True
+    if 'disconnect' in lower or 'unsuccess' in lower:
+        return False
+    return re.search(r'\bconnect\b', lower) is not None and 'success' in lower
 
 
-def run_dump(tool, config_path, *, on_progress, on_partition_done, should_cancel,
+def run_dump(tool, config_path, *, out_dir, on_progress, on_partition_done, should_cancel,
              on_started=None, on_line=None, connect_timeout=180, total_timeout=600,
              popen=subprocess.Popen):
     """Run SP Flash Tool on a read-only config and follow its output.
+
+    The config must be exactly what ``build_config`` writes for ``out_dir``;
+    see ``_validate_config``.
 
     ``on_started()`` is called once right after the tool launches: the phone may
     then be restarted (``adb reboot``) so the tool catches it in download mode.
     ``on_progress(percent)`` follows each readback line, ``on_partition_done(index)``
     each finished partition (0-based), and ``on_line(text)`` every output line.
     """
-    expected = _read_only_count(config_path)
+    expected = _validate_config(config_path, out_dir)
     kwargs = dict(cwd=str(Path(tool).parent), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                   stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', bufsize=1)
     if IS_WINDOWS:
