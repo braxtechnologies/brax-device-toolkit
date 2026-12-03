@@ -498,6 +498,87 @@ class SessionTests(IdentityTestBase):
         self.assertIsNotNone(self.service.prepared())
 
 
+class PendingVerifyTests(IdentityTestBase):
+    """An unverified write survives an app restart (identity-pending-verify.json in the data root)."""
+
+    def written(self):
+        self.save_backup()
+        prepared = self.prepare(reads=[imei_records(None, IMEI2), imei_records()])
+        reviewed = self.service.review({'imei1': IMEI1, 'imei2': IMEI2}, prepared)
+        self.service.write(FakeCtx(), prepared, reviewed, False)
+        return reviewed
+
+    def restarted(self):
+        return IdentityService(self.root, lambda: None, records=RecordsService(self.root))
+
+    def test_write_persists_the_pending_verify(self):
+        self.assertIsNone(self.service.pending_verify())
+        self.written()
+        path = self.root / identity_module.PENDING_VERIFY_NAME
+        self.assertTrue(path.is_file())
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual(saved['written']['values'], {'imei1': IMEI1, 'imei2': IMEI2})
+        pending = self.service.pending_verify()
+        self.assertEqual((pending['serial'], pending['values']), (SERIAL, {'imei1': IMEI1, 'imei2': IMEI2}))
+        self.assertFalse(pending['earlier_run'])
+
+    def test_restart_restores_the_session_for_restart_and_verify(self):
+        reviewed = self.written()
+        service = self.restarted()
+        pending = service.pending_verify()
+        self.assertEqual(pending['serial'], SERIAL)
+        self.assertTrue(pending['earlier_run'])
+        status = service.status(None)
+        self.assertEqual(status['written']['values'], {'imei1': IMEI1, 'imei2': IMEI2})
+        self.assertFalse(status['prepared']['in_meta'])  # unknown after a restart; verify enters it again
+        with self.assertRaisesRegex(ValueError, 'Restart & verify first'):
+            service.prepare(FakeCtx(), ut_device())
+        with self.assertRaisesRegex(ValueError, 'Restart & verify first'):
+            service.discard()
+        self.fakes.reads[:] = [imei_records()]
+        leaves = self.fakes.calls.count('leave_meta')
+        result = service.verify(FakeCtx(), service.session(), service.review(reviewed['values'], service.session()))
+        self.assertTrue(result['reboot_persistence_verified'])
+        self.assertEqual(self.fakes.calls.count('leave_meta'), leaves + 1)  # not in META: only the final return
+        self.assertIsNone(service.pending_verify())
+        self.assertFalse((self.root / identity_module.PENDING_VERIFY_NAME).exists())
+        self.assertIsNone(self.restarted().pending_verify())
+
+    def test_failed_verify_keeps_the_pending_verify(self):
+        reviewed = self.written()
+        self.fakes.reads[:] = [imei_records(None, IMEI2)]
+        with self.assertRaises(ValueError):
+            self.service.verify(FakeCtx(), self.service.session(), reviewed)
+        self.assertIsNotNone(self.restarted().pending_verify())
+
+    def test_forget_unverified_clears_the_session_and_file(self):
+        self.written()
+        service = self.restarted()
+        service.forget_unverified()
+        self.assertIsNone(service.pending_verify())
+        self.assertIsNone(service.prepared())
+        self.assertFalse((self.root / identity_module.PENDING_VERIFY_NAME).exists())
+
+    def test_unreadable_pending_file_still_reminds(self):
+        (self.root / identity_module.PENDING_VERIFY_NAME).write_text('{not json', encoding='utf-8')
+        service = self.restarted()
+        pending = service.pending_verify()
+        self.assertTrue(pending['unreadable'])
+        self.assertIsNone(service.status(None)['written'])
+        service.forget_unverified()
+        self.assertIsNone(service.pending_verify())
+
+    def test_real_services_announce_a_pending_verify_at_start(self):
+        from brax_snwriter.app.bus import EventBus
+        from brax_snwriter.app.services_factory import build_real
+        self.written()
+        bus = EventBus()
+        services = build_real(bus, self.root)
+        self.assertIsNotNone(services.identity.pending_verify())
+        warns = [e for e in bus.history() if e['type'] == 'activity' and e['level'] == 'warn']
+        self.assertTrue(any('not verified' in e['msg'] and SERIAL in e['msg'] for e in warns))
+
+
 class JobKindTests(IdentityTestBase):
     def monitor(self, device):
         monitor = mock.Mock()

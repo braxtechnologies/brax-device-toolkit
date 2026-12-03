@@ -64,6 +64,8 @@ class Api:
             'adb_error': monitor.adb_error() if monitor and hasattr(monitor, 'adb_error') else None,
             'job': jobs.current() if jobs else None,
             'recovery': jobs.recovery() if jobs else None,
+            # An identity write not verified yet, possibly left by an earlier run of the app.
+            'pending_verify': self._services.identity.pending_verify() if self._services.identity else None,
         }
 
     def set_theme(self, theme):
@@ -133,6 +135,21 @@ class Api:
             identity.discard()
         except ValueError as exc:
             raise ApiError('discard_refused', str(exc)) from exc
+
+    def identity_forget_unverified(self, note):
+        """Drops an unverified identity write without verifying it; logged with the user's note."""
+        from brax_snwriter.app.bus import activity_event
+        identity, jobs = _need(self._services.identity, 'Identity'), self._services.jobs
+        job = jobs.current() if jobs else None
+        if job and job['state'] == 'running':
+            raise ApiError('busy', 'Wait until the running operation has finished')
+        pending = identity.pending_verify()
+        identity.forget_unverified()
+        if pending:
+            note = str(note or '').strip()
+            self._bus.emit(activity_event(
+                f'Unverified identity write to {pending["serial"] or "an unknown phone"} forgotten without '
+                f'verifying it' + (f': {note}' if note else ''), 'warn'))
 
     def records_list(self):
         return _need(self._services.records, 'Records').list()

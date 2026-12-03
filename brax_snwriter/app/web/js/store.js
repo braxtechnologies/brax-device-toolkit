@@ -15,6 +15,8 @@ let state = {
   adb_error: null,
   job: null,
   recovery: null,
+  // An identity write not verified yet ({serial, values, record, saved, earlier_run, unreadable}), or null.
+  pending_verify: null,
   activity: [],
   route: DEFAULT_ROUTE,
 };
@@ -84,8 +86,8 @@ bridge.on('devices', (event) => {
 // nothing_written / recovery_required.
 bridge.on('job', (event) => {
   setState({ job: event });
-  // A finished mutating job may have left (or removed) the recovery lock.
-  if (event.state !== 'running' && 'recovery_required' in event) refreshState();
+  // A finished job may have left or removed the recovery lock or an unverified identity write.
+  if (event.state !== 'running') refreshState();
 });
 bridge.on('activity', (event) => appendActivity([event]));
 
@@ -100,6 +102,7 @@ export async function refreshState() {
       adb_error: snapshot.adb_error || null,
       job: snapshot.job,
       recovery: snapshot.recovery,
+      pending_verify: snapshot.pending_verify || null,
     });
   } catch (err) {
     console.error('get_state failed', err);

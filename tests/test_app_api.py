@@ -37,7 +37,7 @@ class AppApiTests(unittest.TestCase):
 
     def test_get_state_shape(self):
         state = self.api.get_state()
-        self.assertEqual(set(state), {'app', 'device', 'devices', 'adb_error', 'job', 'recovery'})
+        self.assertEqual(set(state), {'app', 'device', 'devices', 'adb_error', 'job', 'recovery', 'pending_verify'})
         self.assertEqual(state['device']['serial'], 'BX3TEST000000001')
         self.assertEqual(state['app']['theme'], 'light')
 
@@ -197,6 +197,7 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(job['state'], 'done')
         self.assertFalse(job['result']['normal_confirmed'])
         self.assertIsNone(self.api.get_state()['recovery'])
+        self.assertIsNone(self.api.get_state()['pending_verify'])
         self.assertIsNone(self.api.identity_status()['prepared'])
 
     def test_mock_identity_read_again_and_leave_service_mode(self):
@@ -234,6 +235,34 @@ class AppApiTests(unittest.TestCase):
             self.api.identity_discard()
         self.assertEqual(ctx.exception.code, 'discard_refused')
 
+    def test_unverified_write_survives_a_restart_until_verified_or_forgotten(self):
+        self.api.select_device('BX3TEST000000002')
+        self.api.start_job('identity.prepare', {})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        values = {'imei1': '490154203237518', 'imei2': '356938035643809'}
+        self.api.start_job('identity.write', {'values': values, 'confirm': 'WRITE'})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        self.assertEqual(self.api.get_state()['pending_verify']['values'], values)
+        # The app is closed and started again on the same data root.
+        bus = EventBus()
+        api = Api(mock.build_services(bus, self.root, step_seconds=0.01), bus, self.root)
+        pending = api.get_state()['pending_verify']
+        self.assertEqual((pending['serial'], pending['earlier_run']), ('BX3TEST000000002', True))
+        self.assertTrue(any(e['type'] == 'activity' and e['level'] == 'warn' and 'not verified' in e['msg']
+                            for e in bus.history()))
+        self.assertEqual(api.identity_status()['written']['values'], values)
+        api.identity_forget_unverified('phone sold')
+        self.assertIsNone(api.get_state()['pending_verify'])
+        self.assertTrue(any('phone sold' in e['msg'] for e in api.activity()))
+        self.assertIsNone(api.identity_status()['prepared'])
+
+    def test_forget_unverified_refused_while_a_job_runs(self):
+        self.api.start_job('read_info', {})
+        with self.assertRaises(ApiError) as ctx:
+            self.api.identity_forget_unverified('')
+        self.assertEqual(ctx.exception.code, 'busy')
+        self.wait_job()
+
     def test_mock_restore_refusal_leaves_no_recovery_lock(self):
         self.api.select_device('BX3TEST000000002')
         other = next(r['id'] for r in self.api.records_list() if r['serial'] != 'BX3TEST000000002')
@@ -265,7 +294,7 @@ class AppApiTests(unittest.TestCase):
     def test_public_surface(self):
         public = {n for n in dir(self.api) if not n.startswith('_')}
         self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job', 'clear_recovery',
-                                  'identity_status', 'identity_review', 'identity_discard', 'records_list',
+                                  'identity_status', 'identity_review', 'identity_discard', 'identity_forget_unverified', 'records_list',
                                   'records_restore_plan', 'records_support', 'open_folder', 'activity',
                                   'update_settings', 'latest_identity'})
 

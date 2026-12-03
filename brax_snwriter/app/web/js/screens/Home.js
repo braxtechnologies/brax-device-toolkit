@@ -9,6 +9,7 @@ import { deviceState } from '../deviceState.js';
 import { Note } from '../components/Note.js';
 import { Pill } from '../components/Pill.js';
 import { RouteLink } from '../components/RouteLink.js';
+import { PendingVerify } from '../components/PendingVerify.js';
 import { NoDevice } from './states/NoDevice.js';
 import { ChipOnly } from './states/ChipOnly.js';
 import { WrongMode } from './states/WrongMode.js';
@@ -53,7 +54,7 @@ function headline(device, recovery, support, latest) {
   return `${name} is connected.`;
 }
 
-function Connected({ device, recovery, busy }) {
+function Connected({ device, recovery, pending, busy }) {
   const [support, setSupport] = useState(null);
   const [latest, setLatest] = useState(undefined); // undefined until known
   const serial = device.serial;
@@ -74,9 +75,10 @@ function Connected({ device, recovery, busy }) {
     </div>
     ${device.supported === false ? html`<${Note} tone="warn" title="Not supported.">${device.unsupported_reason || 'This OS build is not recognised.'}<//>` : null}
     <span class="cap">Recommended next</span>
-    ${recovery || protect ? html`
+    ${recovery || protect || pending ? html`
       <div class="col" style="gap: 10px">
         ${recovery ? html`<${RecoveryChoice} recovery=${recovery} />` : null}
+        <${PendingVerify} pending=${pending} busy=${busy} />
         ${protect ? html`<${ProtectChoice} />` : null}
       </div>` : html`<span class="sm t4">Nothing needs doing right now.</span>`}
     <div class="grid2">
@@ -109,10 +111,13 @@ function Connected({ device, recovery, busy }) {
 export function Home() {
   const s = useStore();
   const View = STATE_VIEWS[deviceState(s.device)];
+  const busy = !!(s.job && s.job.state === 'running');
   if (View) {
     return html`
       <${View} device=${s.device} />
-      ${s.recovery ? html`<span class="cap">Recommended next</span><${RecoveryChoice} recovery=${s.recovery} />` : null}`;
+      ${s.recovery || s.pending_verify ? html`<span class="cap">Recommended next</span>` : null}
+      ${s.recovery ? html`<${RecoveryChoice} recovery=${s.recovery} />` : null}
+      <${PendingVerify} pending=${s.pending_verify} busy=${busy} />`;
   }
-  return html`<${Connected} device=${s.device} recovery=${s.recovery} busy=${!!(s.job && s.job.state === 'running')} />`;
+  return html`<${Connected} device=${s.device} recovery=${s.recovery} pending=${s.pending_verify} busy=${busy} />`;
 }

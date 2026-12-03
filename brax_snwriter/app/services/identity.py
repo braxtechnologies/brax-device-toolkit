@@ -9,8 +9,14 @@ branches run only for a profile that lists them.
 
 The prepared state (port, profile, phone serial) stays here, server-side: the screen sends only
 the values it wants written.
+
+A write that is not verified yet is also saved to identity-pending-verify.json in the data root,
+so it survives closing the app: the next start restores the session (Restart & verify can run)
+and reminds the user. The file is removed by a successful verify or when the user forgets it.
 """
 import json
+import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 from serial.tools.list_ports import comports
@@ -39,6 +45,7 @@ PREPARE_STEPS = ('Enter service mode', 'Read identity')
 WRITE_STEPS = ('Check phone', 'Write & read back')
 VERIFY_STEPS = ('Leave service mode', 'Enter service mode', 'Read back', 'Back to normal')
 LEAVE_STEPS = ('Back to normal',)
+PENDING_VERIFY_NAME = 'identity-pending-verify.json'
 
 
 def meta_port_present(port):
@@ -146,12 +153,79 @@ def check_write(prepared, reviewed, legal_ack):
 
 
 class IdentityService:
+    pending_name = PENDING_VERIFY_NAME
+
     def __init__(self, data_root, adb_path_fn=lambda: None, records=None):
         self._root = Path(data_root)
         self._adb_path = adb_path_fn
         self._records = records or RecordsService(data_root, adb_path_fn)
         self._prepared = None  # the latest prepare; the phone waits in service mode on its port
         self._written = None   # what the write of that session put on the phone
+        self._pending = None   # {'saved', 'earlier_run'} while a write is unverified, or None
+        self._load_pending()
+
+    # --- unverified write, kept on disk -----------------------------------------------------
+
+    def _pending_path(self):
+        return self._root / self.pending_name
+
+    def _load_pending(self):
+        """Restores a write left unverified by an earlier run of the app."""
+        path = self._pending_path()
+        if not path.exists():
+            return
+        try:
+            saved = json.loads(path.read_text(encoding='utf-8'))
+            written, prepared = dict(saved['written']), dict(saved['prepared'])
+            if not {'values', 'record', 'serial', 'mac'} <= set(written) or \
+                    not {'device', 'port', 'usb_location', 'profile'} <= set(prepared) or \
+                    'serial' not in prepared['device']:
+                raise ValueError('incomplete')
+        except (OSError, ValueError, KeyError, TypeError):
+            self._pending = {'saved': None, 'earlier_run': True, 'unreadable': True}
+            return
+        # Whether the phone is still in service mode is unknown after a restart: verify enters it again.
+        prepared['in_meta'] = False
+        self._prepared, self._written = prepared, written
+        self._pending = {'saved': saved.get('saved'), 'earlier_run': True, 'unreadable': False}
+
+    def _remember_written(self, ctx, written):
+        """Keeps the unverified write in memory and on disk until Restart & verify succeeds."""
+        self._written = written
+        saved = datetime.now(timezone.utc).isoformat(timespec='seconds')
+        self._pending = {'saved': saved, 'earlier_run': False, 'unreadable': False}
+        prepared = dict(self._prepared) if self._prepared else {}
+        path = self._pending_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + '.tmp')
+            tmp.write_text(json.dumps({'saved': saved, 'written': written, 'prepared': prepared},
+                                      indent=2, default=str), encoding='utf-8')
+            os.replace(tmp, path)
+        except OSError as exc:
+            ctx.log({'msg': f'The unverified write could not be saved to {path} ({exc}). Run Restart & verify '
+                            'before closing the toolkit.', 'level': 'warn'})
+
+    def _end_session(self):
+        """Forgets the session and any unverified write, in memory and on disk."""
+        self._prepared = self._written = self._pending = None
+        self._pending_path().unlink(missing_ok=True)
+
+    def pending_verify(self):
+        """The write still waiting for Restart & verify, or None.
+
+        {'serial', 'values', 'record', 'saved', 'earlier_run' (written before this app start),
+        'unreadable' (the saved file could not be read, so only the reminder is left)}.
+        """
+        if not self._pending:
+            return None
+        written = self._written or {}
+        return {'serial': written.get('serial'), 'values': dict(written.get('values') or {}),
+                'record': written.get('record'), **self._pending}
+
+    def forget_unverified(self):
+        """Drops an unverified write without verifying it (the user chose to; nothing on the phone changes)."""
+        self._end_session()
 
     review = staticmethod(review)
 
@@ -353,8 +427,8 @@ class IdentityService:
                                                  initialize_blank=prepared['serial_blank'])
             ctx.log({'msg': 'Serial number written and read back', 'level': 'ok'})
         _save_exclusive(path / 'write-result.json', json.dumps(result, indent=2, default=str).encode())
-        self._written = {'values': dict(values), 'record': str(path), 'serial': new_serial,
-                         'mac': bool(mac_review)}
+        self._remember_written(ctx, {'values': dict(values), 'record': str(path), 'serial': new_serial,
+                                     'mac': bool(mac_review)})
         return result
 
     # --- verify (mutating until the readback matches) ---------------------------------------
@@ -418,8 +492,23 @@ class IdentityService:
         result = {**evidence, 'record': str(record), 'values': values, 'reboot_persistence_verified': True,
                   'mac_records_verified': written['mac'], 'normal_confirmed': normal['normal_confirmed']}
         _save_exclusive(record / 'reboot-verified.json', json.dumps(result, indent=2, default=str).encode())
-        self._prepared = self._written = None  # the session is complete
+        self._end_session()  # the session is complete
         return result
+
+
+def announce_pending(service, bus):
+    """At start-up, a warning in the activity log for a write an earlier run left unverified."""
+    from brax_snwriter.app.bus import activity_event
+    pending = service.pending_verify() if service else None
+    if not pending:
+        return
+    if pending['unreadable']:
+        msg = (f'An identity write was not verified, and its saved details ({service.pending_name}) cannot be '
+               'read. Check the phone, then forget the unverified write on the Identity screen.')
+    else:
+        msg = (f'The identity written to {pending["serial"]} was not verified after a restart. '
+               'Open Identity and run Restart & verify.')
+    bus.emit(activity_event(msg, 'warn'))
 
 
 def job_kinds(service, monitor):

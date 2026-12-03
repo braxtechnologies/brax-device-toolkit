@@ -236,6 +236,8 @@ class MockIdentity(IdentityService):
     simulated. Like the real link, entering service mode is refused while the phone is in it.
     """
 
+    pending_name = 'mock-identity-pending-verify.json'  # never mistaken for a real unverified write
+
     def __init__(self, data_root, records, step_seconds):
         super().__init__(data_root, records=records)
         self._step_seconds = step_seconds
@@ -296,7 +298,8 @@ class MockIdentity(IdentityService):
         serial = prepared['device']['serial']
         self._phone(serial).update({f: v for f, v in reviewed['values'].items() if f in ('imei1', 'imei2')})
         record = '20261203T100600Z-mockidentity'
-        self._written = {'values': dict(reviewed['values']), 'record': record, 'serial': serial, 'mac': False}
+        self._remember_written(ctx, {'values': dict(reviewed['values']), 'record': record, 'serial': serial,
+                                     'mac': False})
         return {'record': record, 'written': True, 'values': reviewed['values'],
                 'initialized_blank': reviewed['initialize_blank'], 'reboot_persistence_verified': False}
 
@@ -319,7 +322,7 @@ class MockIdentity(IdentityService):
         ctx.step(VERIFY_STEPS[3])
         normal = self._leave_meta(ctx, prepared['port'], device, profile)
         prepared['in_meta'] = False
-        self._prepared = self._written = None
+        self._end_session()
         return {'record': written['record'], 'values': written['values'], 'reboot_persistence_verified': True,
                 'mac_records_verified': False, 'normal_confirmed': normal['normal_confirmed']}
 
@@ -333,5 +336,6 @@ def build_services(bus, data_root, step_seconds=STEP_SECONDS, scenario=None):
     identity = MockIdentity(data_root, records, step_seconds)
     registry.update(_records_jobs(records, monitor, step_seconds))
     registry.update(identity_jobs.job_kinds(identity, monitor))
+    identity_jobs.announce_pending(identity, bus)
     jobs = MockJobRunner(bus, data_root, MOCK_RECOVERY) if scenario == 'recovery' else JobRunner(bus, data_root)
     return Services(monitor=monitor, jobs=jobs, identity=identity, records=records, registry=registry)

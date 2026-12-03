@@ -18,5 +18,6 @@ def build_real(bus, data_root):
     records = RecordsService(data_root, adb_path=adb_path)
     identity = IdentityService(data_root, adb_path, records=records)
     registry = {**records_jobs.job_kinds(records, monitor), **identity_jobs.job_kinds(identity, monitor)}
+    identity_jobs.announce_pending(identity, bus)
     return Services(monitor=monitor, jobs=JobRunner(bus, data_root), identity=identity, records=records,
                     registry=registry)

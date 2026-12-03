@@ -11,6 +11,7 @@ import { Pill } from '../components/Pill.js';
 import { Stepper } from '../components/Stepper.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { RestartHint } from '../components/RestartHint.js';
+import { PendingVerify } from '../components/PendingVerify.js';
 
 const STEPS = ['Prepare', 'Values', 'Review', 'Confirm', 'Write & read back', 'Restart & verify'];
 // Must match the step names in app/services/identity.py.
@@ -356,6 +357,9 @@ export function Identity() {
     </div>
     <${Stepper} steps=${STEPS} current=${at} />
     ${error ? html`<${Note} tone="risk">${error}<//>` : null}
+    ${s.pending_verify && (s.pending_verify.earlier_run || s.pending_verify.unreadable) && !verified ? html`
+      <${PendingVerify} pending=${s.pending_verify} busy=${busy} showLink=${false}
+        onForgotten=${() => setReloads((n) => n + 1)} />` : null}
     ${showJob ? html`
       <${JobPanel} job=${job}
         onCancel=${() => bridge.call('cancel_job', job.id).catch(() => {})} onDismiss=${() => setDismissed(job.id)} />` : null}

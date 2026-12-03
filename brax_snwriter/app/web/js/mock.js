@@ -53,6 +53,7 @@ export function createMockApi(emit) {
     device: devices[0] || null,
     devices,
     adb_error: null,
+    pending_verify: null,
     job: null,
     recovery: name === 'recovery' ? MOCK_RECOVERY : null,
   };
