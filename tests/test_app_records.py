@@ -1,0 +1,392 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from brax_snwriter import profiles
+from brax_snwriter.advanced_records import save_snapshot
+from brax_snwriter.app.services import meta
+from brax_snwriter.app.services import records as records_module
+from brax_snwriter.app.services.records import RecordsService
+from brax_snwriter.imei import encode_record
+
+IMEI1, IMEI2 = '490154203237518', '356938035643809'
+OTHER1, OTHER2 = '352099001761481', '358240051111110'
+SERIAL, OTHER_SERIAL = 'BX3UTPHONE000001', 'BX3UTPHONE000002'
+BLANK = b'\xff' * 10
+
+
+def ut_device(serial=SERIAL, **extra):
+    device = {'serial': serial, 'mode': 'normal', 'model': 'BraX3', 'os_family': 'ubuntu-touch',
+              'fingerprint': profiles.UBUNTU_TOUCH.fingerprint, 'profile': 'ubuntu-touch',
+              'supported': True, 'unsupported_reason': None, 'usb_location': '1-2', 'port': None}
+    device.update(extra)
+    return device
+
+
+def iode_device():
+    return ut_device(os_family='iodeos', fingerprint=profiles.IODEOS.fingerprint, profile='iodeos')
+
+
+def imei_records(first=IMEI1, second=IMEI2):
+    records = {i: BLANK for i in range(1, 11)}
+    records[1], records[2] = encode_record(first), encode_record(second)
+    return records
+
+
+def snapshot(serial=SERIAL, first=IMEI1, second=IMEI2):
+    return {'serial': serial, 'fingerprint': profiles.UBUNTU_TOUCH.fingerprint, 'profile': 'ubuntu-touch',
+            'imeis': {str(i): data.hex() for i, data in imei_records(first, second).items()}}
+
+
+def values_of(records):
+    out = {}
+    for i, data in records.items():
+        out[i] = {'imei': records_module.decode_record(data), 'valid': True} if data != BLANK \
+            else {'valid': False, 'reason': 'blank'}
+    return out
+
+
+class FakeCtx:
+    def __init__(self):
+        self.steps, self.logs, self.record_dir, self.cancelled = [], [], None, False
+
+    def step(self, name):
+        self.steps.append(name)
+
+    def log(self, entry):
+        self.logs.append(entry)
+
+    def progress(self, done, total):
+        pass
+
+
+class RecordsTestBase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.service = RecordsService(self.root, adb_path=lambda: None)
+
+    def save(self, name, snap):
+        save_snapshot(snap, self.root / 'snapshots' / name)
+        return name
+
+
+class RecordsListTests(RecordsTestBase):
+    def test_list_newest_first(self):
+        self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        self.save('20261201T100000Z-bbbbbbbbbbbb', snapshot())
+        self.save('20261115T100000Z-cccccccccccc', snapshot(OTHER_SERIAL))
+        (self.root / 'snapshots' / '20261115T100000Z-cccccccccccc' / 'snapshot.sha256').unlink()
+        (self.root / 'snapshots' / '20261115T100000Z-cccccccccccc' / 'snapshot.sha256').write_text('0' * 64)
+        listed = self.service.list()
+        self.assertEqual([r['id'] for r in listed], ['20261201T100000Z-bbbbbbbbbbbb',
+                                                    '20261115T100000Z-cccccccccccc',
+                                                    '20261101T100000Z-aaaaaaaaaaaa'])
+        first = listed[0]
+        self.assertTrue({'id', 'kind', 'serial', 'created', 'verified', 'path'} <= set(first))
+        self.assertEqual((first['kind'], first['serial'], first['verified']), ('identity', SERIAL, True))
+        self.assertEqual(first['created'], '2026-12-01T10:00:00+00:00')
+        self.assertEqual(Path(first['path']), self.root / 'snapshots' / '20261201T100000Z-bbbbbbbbbbbb')
+        self.assertFalse(listed[1]['verified'])
+
+    def test_list_empty_without_snapshots(self):
+        self.assertEqual(self.service.list(), [])
+
+    def test_latest_identity_by_serial(self):
+        self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        self.save('20261201T100000Z-bbbbbbbbbbbb', snapshot(OTHER_SERIAL))
+        self.save('20261105T100000Z-cccccccccccc', snapshot())
+        self.assertEqual(self.service.latest_identity(SERIAL)['id'], '20261105T100000Z-cccccccccccc')
+        self.assertEqual(self.service.latest_identity(OTHER_SERIAL)['id'], '20261201T100000Z-bbbbbbbbbbbb')
+        self.assertIsNone(self.service.latest_identity('BX3UNKNOWN000000'))
+
+
+class RestorePlanTests(RecordsTestBase):
+    def test_restore_same_serial_plan(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        self.assertTrue(plan['same_serial'])
+        self.assertEqual([(i['field'], i['value']) for i in plan['restore']], [('imei1', IMEI1), ('imei2', IMEI2)])
+        self.assertEqual(plan['skip'], [])
+        self.assertFalse(plan['needs_legal_ack'])
+
+    def test_restore_other_serial_requires_opt_in_and_ack(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot(OTHER_SERIAL, OTHER1, OTHER2))
+        plan = self.service.restore_plan(record, ut_device(), False)
+        self.assertFalse(plan['same_serial'])
+        self.assertEqual(plan['restore'], [])
+        self.assertEqual([i['field'] for i in plan['skip']], ['imei1', 'imei2'])
+        self.assertFalse(plan['needs_legal_ack'])
+        opted = self.service.restore_plan(record, ut_device(), True)
+        self.assertEqual([i['value'] for i in opted['restore']], [OTHER1, OTHER2])
+        self.assertTrue(opted['needs_legal_ack'])
+
+    def test_restore_refused_without_ack(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot(OTHER_SERIAL, OTHER1, OTHER2))
+        plan = self.service.restore_plan(record, ut_device(), True)
+        with mock.patch.object(records_module, 'enter_meta') as enter, \
+                mock.patch.object(records_module, 'write_assigned') as write:
+            with self.assertRaisesRegex(ValueError, 'acknowledg'):
+                self.service.restore(FakeCtx(), plan, False)
+        enter.assert_not_called()
+        write.assert_not_called()
+
+    def test_blank_backup_record_is_skipped(self):
+        snap = snapshot()
+        snap['imeis']['2'] = BLANK.hex()
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snap)
+        plan = self.service.restore_plan(record, ut_device(), False)
+        self.assertEqual([i['field'] for i in plan['restore']], ['imei1'])
+        self.assertEqual([i['field'] for i in plan['skip']], ['imei2'])
+
+    def test_serial_record_is_skipped_on_ubuntu_touch(self):
+        snap = snapshot()
+        snap['product'] = bytes(1024).hex()
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snap)
+        plan = self.service.restore_plan(record, ut_device(), False)
+        self.assertEqual([i['field'] for i in plan['skip']], ['serial'])
+
+    def test_tampered_backup_is_refused(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        (self.root / 'snapshots' / record / 'snapshot.json').write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            self.service.restore_plan(record, ut_device(), False)
+
+    def test_unknown_record_is_refused(self):
+        for record in ('nope', '../snapshots', ''):
+            with self.assertRaises(ValueError):
+                self.service.restore_plan(record, ut_device(), False)
+
+    def test_plan_refused_on_iodeos(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        with self.assertRaisesRegex(ValueError, 'Identity backup is not yet verified on iodéOS'):
+            self.service.restore_plan(record, iode_device(), False)
+
+
+class EngineFakes:
+    """Patches the phone-facing calls of the records module; records what the job did."""
+
+    def __init__(self, test, reads):
+        self.reads = list(reads)
+        self.writes = []
+        self.left = []
+        patches = {
+            'enter_meta': mock.patch.object(records_module, 'enter_meta', side_effect=self._enter),
+            'leave_meta': mock.patch.object(records_module, 'leave_meta', side_effect=self._leave),
+            'open_serial': mock.patch.object(records_module, 'open_serial', side_effect=lambda port: mock.MagicMock()),
+            'ModemSession': mock.patch.object(records_module, 'ModemSession'),
+            'inspect_imeis': mock.patch.object(records_module, 'inspect_imeis', side_effect=self._inspect),
+            'write_assigned': mock.patch.object(records_module, 'write_assigned', side_effect=self._write),
+        }
+        self.mocks = {}
+        for name, patcher in patches.items():
+            self.mocks[name] = patcher.start()
+            test.addCleanup(patcher.stop)
+
+    def _enter(self, ctx, device, profile, adb, operation='imei'):
+        return {'port': '/dev/ttyACM0', 'usb_location': '1-2'}
+
+    def _leave(self, ctx, port, device, profile, adb, expected_after=None):
+        self.left.append(port)
+        return {'state': 'meta_exited', 'normal_confirmed': False}
+
+    def _inspect(self, session, serial):
+        records = self.reads.pop(0)
+        return {'serial': serial}, records, values_of(records)
+
+    def _write(self, session, serial, imeis, directory, initialize_blank=False):
+        self.writes.append((serial, list(imeis), Path(directory), initialize_blank))
+        Path(directory).mkdir(parents=True)
+        return {'status': 'assigned_values_written_and_read_back'}
+
+
+class BackupTests(RecordsTestBase):
+    def test_backup_identity_saves_snapshot(self):
+        fakes = EngineFakes(self, [imei_records()])
+        ctx = FakeCtx()
+        result = self.service.backup_identity(ctx, ut_device())
+        folder = Path(result['path'])
+        self.assertEqual(folder.parent, self.root / 'snapshots')
+        payload = (folder / 'snapshot.json').read_bytes()
+        self.assertEqual((folder / 'snapshot.sha256').read_text(), hashlib.sha256(payload).hexdigest())
+        saved = json.loads(payload)
+        self.assertEqual((saved['serial'], saved['profile']), (SERIAL, 'ubuntu-touch'))
+        self.assertNotIn('product', saved)
+        self.assertEqual(fakes.left, ['/dev/ttyACM0'])
+        self.assertEqual(ctx.steps, ['Enter service mode', 'Read identity', 'Save backup', 'Back to normal'])
+        self.assertEqual(self.service.latest_identity(SERIAL)['id'], folder.name)
+        self.assertEqual(fakes.writes, [])
+
+    def test_backup_refused_on_iodeos(self):
+        fakes = EngineFakes(self, [])
+        with self.assertRaisesRegex(ValueError, 'Identity backup is not yet verified on iodéOS'):
+            self.service.backup_identity(FakeCtx(), iode_device())
+        fakes.mocks['enter_meta'].assert_not_called()
+
+    def test_backup_refused_on_unsupported_device(self):
+        fakes = EngineFakes(self, [])
+        device = ut_device(supported=False, unsupported_reason='BaseOS is not supported in this beta')
+        with self.assertRaisesRegex(ValueError, 'BaseOS is not supported'):
+            self.service.backup_identity(FakeCtx(), device)
+        fakes.mocks['enter_meta'].assert_not_called()
+
+
+class RestoreTests(RecordsTestBase):
+    def test_restore_writes_then_verifies_after_restart(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        fakes = EngineFakes(self, [imei_records(OTHER1, OTHER2), imei_records()])
+        ctx = FakeCtx()
+        result = self.service.restore(ctx, plan, False)
+        self.assertEqual(len(fakes.writes), 1)
+        serial, imeis, directory, initialize_blank = fakes.writes[0]
+        self.assertEqual((serial, imeis, initialize_blank), (SERIAL, [IMEI1, IMEI2], False))
+        self.assertEqual(directory.parent.parent, self.root / 'restore-sessions')
+        self.assertEqual(ctx.record_dir, directory.parent)
+        self.assertEqual(ctx.steps, ['Enter service mode', 'Write & read back', 'Restart & verify', 'Back to normal'])
+        self.assertEqual(fakes.mocks['enter_meta'].call_count, 2)
+        self.assertEqual(len(fakes.left), 2)
+        self.assertTrue(result['verified'])
+        self.assertTrue((directory.parent / 'verified.json').is_file())
+        review = json.loads((directory.parent / 'review.json').read_text())
+        self.assertEqual(review['record_id'], record)
+
+    def test_restore_fails_when_restart_lost_the_values(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        EngineFakes(self, [imei_records(OTHER1, OTHER2), imei_records(OTHER1, OTHER2)])
+        with self.assertRaisesRegex(ValueError, 'did not persist'):
+            self.service.restore(FakeCtx(), plan, False)
+
+    def test_restore_initialises_blank_records(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        blank = {i: BLANK for i in range(1, 11)}
+        fakes = EngineFakes(self, [blank, imei_records()])
+        self.service.restore(FakeCtx(), plan, False)
+        self.assertTrue(fakes.writes[0][3])
+
+    def test_restore_skips_write_when_values_already_match(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        fakes = EngineFakes(self, [imei_records()])
+        result = self.service.restore(FakeCtx(), plan, False)
+        self.assertEqual(fakes.writes, [])
+        self.assertEqual(fakes.left, ['/dev/ttyACM0'])
+        self.assertFalse(result['written'])
+
+    def test_nothing_to_restore_touches_no_phone(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot(OTHER_SERIAL, OTHER1, OTHER2))
+        plan = self.service.restore_plan(record, ut_device(), False)
+        fakes = EngineFakes(self, [])
+        result = self.service.restore(FakeCtx(), plan, False)
+        self.assertEqual(result['restored'], [])
+        fakes.mocks['enter_meta'].assert_not_called()
+
+    def test_cancel_before_write_returns_normally_after_leaving_meta(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        fakes = EngineFakes(self, [imei_records(OTHER1, OTHER2)])
+        ctx = FakeCtx()
+        fakes.mocks['inspect_imeis'].side_effect = lambda s, serial: (
+            setattr(ctx, 'cancelled', True) or ({}, imei_records(OTHER1, OTHER2), values_of(imei_records(OTHER1, OTHER2))))
+        result = self.service.restore(ctx, plan, False)
+        self.assertTrue(result['cancelled'])
+        self.assertEqual(fakes.writes, [])
+        self.assertEqual(fakes.left, ['/dev/ttyACM0'])
+
+    def test_restore_refuses_other_target_than_reviewed(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
+        plan = self.service.restore_plan(record, ut_device(), False)
+        fakes = EngineFakes(self, [])
+        with self.assertRaisesRegex(ValueError, 'different phone'):
+            self.service.restore(FakeCtx(), plan, False, expected_serial=OTHER_SERIAL)
+        fakes.mocks['enter_meta'].assert_not_called()
+
+
+class JobKindTests(RecordsTestBase):
+    def monitor(self, device):
+        from brax_snwriter.app.devices import DeviceSnapshot
+        monitor = mock.Mock()
+        monitor.selected.return_value = DeviceSnapshot(**{k: v for k, v in device.items()})
+        return monitor
+
+    def test_kinds_and_mutating_flags(self):
+        kinds = records_module.job_kinds(self.service, self.monitor(ut_device()))
+        self.assertEqual({k: m for k, (_, m) in kinds.items()}, {'records.backup': False, 'records.restore': True})
+
+    def test_backup_job_pauses_monitor(self):
+        EngineFakes(self, [imei_records()])
+        monitor = self.monitor(ut_device())
+        fn, _ = records_module.job_kinds(self.service, monitor)['records.backup']
+        fn(FakeCtx(), {})
+        monitor.pause.assert_called_once()
+        monitor.resume.assert_called_once()
+
+    def test_restore_job_recomputes_plan_and_needs_ack(self):
+        record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot(OTHER_SERIAL, OTHER1, OTHER2))
+        fakes = EngineFakes(self, [])
+        monitor = self.monitor(ut_device())
+        fn, _ = records_module.job_kinds(self.service, monitor)['records.restore']
+        with self.assertRaisesRegex(ValueError, 'acknowledg'):
+            fn(FakeCtx(), {'record_id': record, 'include_identity': True})
+        fakes.mocks['enter_meta'].assert_not_called()
+        monitor.resume.assert_called_once()
+
+
+class MetaHelperTests(unittest.TestCase):
+    def test_enter_meta_without_adb_waits_for_restart(self):
+        ctx = FakeCtx()
+        with mock.patch.object(meta, 'boot_meta_from_preloader',
+                               return_value={'port': '/dev/ttyACM0', 'usb_location': '1-2:1.0'}) as boot, \
+                mock.patch.object(meta, 'check_connection') as check:
+            result = meta.enter_meta(ctx, ut_device(), profiles.UBUNTU_TOUCH, None)
+        self.assertEqual(result, {'port': '/dev/ttyACM0', 'usb_location': '1-2'})
+        self.assertEqual(boot.call_args.args, (SERIAL, '1-2'))
+        self.assertIs(boot.call_args.kwargs['profile'], profiles.UBUNTU_TOUCH)
+        check.assert_not_called()
+        self.assertTrue(any('Restart the phone now' in e['msg'] for e in ctx.logs))
+
+    def test_enter_meta_with_adb_checks_connection_first(self):
+        device = ut_device(fingerprint=profiles.BASEOS.fingerprint, profile='baseos')
+        with mock.patch.object(meta, 'check_connection', return_value={'usb_location': '3-1'}) as check, \
+                mock.patch.object(meta, 'boot_meta',
+                                  return_value={'port': 'COM5', 'usb_location': '3-1:x.1'}) as boot:
+            result = meta.enter_meta(FakeCtx(), device, profiles.BASEOS, '/usr/bin/adb', operation='serial')
+        check.assert_called_once_with('/usr/bin/adb', SERIAL, 'serial')
+        self.assertEqual(boot.call_args.args, ('/usr/bin/adb', SERIAL, '3-1'))
+        self.assertEqual(result, {'port': 'COM5', 'usb_location': '3-1'})
+
+    def test_enter_meta_with_adb_needs_adb(self):
+        with self.assertRaisesRegex(ValueError, 'ADB'):
+            meta.enter_meta(FakeCtx(), ut_device(), profiles.BASEOS, None)
+
+    def test_leave_meta_without_adb_cannot_confirm(self):
+        ctx = FakeCtx()
+        with mock.patch.object(meta, 'return_normal', return_value={'state': 'meta_exited'}) as normal:
+            result = meta.leave_meta(ctx, '/dev/ttyACM0', ut_device(), profiles.UBUNTU_TOUCH, None)
+        self.assertFalse(result['normal_confirmed'])
+        self.assertIs(normal.call_args.kwargs['profile'], profiles.UBUNTU_TOUCH)
+        self.assertTrue(any(e['level'] == 'warn' for e in ctx.logs))
+
+    def test_leave_meta_with_adb_is_confirmed(self):
+        with mock.patch.object(meta, 'return_normal', return_value={'state': 'normal_boot_verified'}) as normal:
+            result = meta.leave_meta(FakeCtx(), 'COM5', ut_device(), profiles.BASEOS, 'adb', expected_after='X')
+        self.assertTrue(result['normal_confirmed'])
+        self.assertEqual(normal.call_args.kwargs['expected_after'], 'X')
+
+    def test_monitor_paused_resumes_on_error(self):
+        monitor = mock.Mock()
+        with self.assertRaises(RuntimeError):
+            with meta.monitor_paused(monitor):
+                monitor.pause.assert_called_once()
+                raise RuntimeError('boom')
+        monitor.resume.assert_called_once()
+
+
+if __name__ == '__main__':
+    unittest.main()

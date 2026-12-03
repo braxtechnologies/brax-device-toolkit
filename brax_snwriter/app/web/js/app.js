@@ -9,11 +9,13 @@ import { SideNav } from './components/SideNav.js';
 import { ActivityDrawer } from './components/ActivityDrawer.js';
 import { Placeholder } from './screens/Placeholder.js';
 import { Unavailable } from './screens/Unavailable.js';
+import { Backup } from './screens/Backup.js';
 
 // Keyed by the `module` field of each route.
 const SCREENS = {
   'Placeholder.js': Placeholder,
   'Unavailable.js': Unavailable,
+  'Backup.js': Backup,
 };
 
 function App() {

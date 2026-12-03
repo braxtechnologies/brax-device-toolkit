@@ -8,7 +8,7 @@ const MOCK_DEVICE = {
   model: 'BraX3',
   os_family: 'iodeos',
   os_label: 'iodéOS 7.10',
-  fingerprint: null,
+  fingerprint: 'BraX/lineage_brax3/brax3:16/BP4A.251205.006/130:user/release-keys',
   profile: 'iodeos',
   supported: true,
   unsupported_reason: null,

@@ -100,14 +100,28 @@ class Api:
     def records_list(self):
         return _need(self._services.records, 'Records').list()
 
+    def records_support(self):
+        """Whether identity backup/restore can run on the selected phone, and why not."""
+        return _need(self._services.records, 'Records').support(self._selected())
+
     def records_restore_plan(self, record_id, include_identity):
-        return _need(self._services.records, 'Records').restore_plan(record_id, include_identity)
+        records = _need(self._services.records, 'Records')
+        try:
+            return records.restore_plan(record_id, self._selected(), bool(include_identity))
+        except ValueError as exc:
+            raise ApiError('restore_refused', str(exc)) from exc
+
+    def _selected(self):
+        monitor = self._services.monitor
+        selected = monitor.selected() if monitor else None
+        return asdict(selected) if selected else None
 
     def open_folder(self, record_id=None):
         folder = self._root
         if record_id:
-            folder = (self._root / record_id).resolve()
-            if folder.parent != self._root.resolve() or not folder.is_dir():
+            # A record folder directly in the data root or one level down (snapshots/<record>).
+            folder, root = (self._root / record_id).resolve(), self._root.resolve()
+            if root not in (folder.parent, folder.parent.parent) or not folder.is_dir():
                 raise ApiError('unknown_record', f'No record {record_id}')
         if sys.platform == 'win32':
             os.startfile(folder)  # noqa: S606

@@ -115,10 +115,45 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(str(ApiError('invalid_theme', 'Unknown theme "blue"')),
                          'invalid_theme: Unknown theme "blue"')
 
+    def wait_job(self):
+        import time
+        for _ in range(300):
+            job = self.api.get_state()['job']
+            if job['state'] != 'running':
+                return job
+            time.sleep(0.01)
+        raise AssertionError('job did not finish')
+
+    def test_records_support_follows_selected_device(self):
+        support = self.api.records_support()
+        self.assertFalse(support['supported'])
+        self.assertIn('Identity backup is not yet verified on iodéOS', support['reason'])
+        self.api.select_device('BX3TEST000000002')
+        self.assertTrue(self.api.records_support()['supported'])
+
+    def test_mock_records_backup_and_restore(self):
+        self.api.select_device('BX3TEST000000002')
+        before = len(self.api.records_list())
+        self.api.start_job('records.backup', {})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        listed = self.api.records_list()
+        self.assertEqual((len(listed), listed[0]['serial']), (before + 1, 'BX3TEST000000002'))
+        other = next(r['id'] for r in listed if r['serial'] != 'BX3TEST000000002')
+        plan = self.api.records_restore_plan(other, True)
+        self.assertTrue(plan['needs_legal_ack'])
+        self.api.start_job('records.restore', {'record_id': other, 'include_identity': True, 'legal_ack': True})
+        self.assertEqual(self.wait_job()['state'], 'done')
+        self.assertIsNone(self.api.get_state()['recovery'])
+
+    def test_records_restore_plan_refusal_is_coded(self):
+        with self.assertRaises(ApiError) as ctx:
+            self.api.records_restore_plan('20261130T180200Z-mock00000001', False)  # iodéOS selected
+        self.assertEqual(ctx.exception.code, 'restore_refused')
+
     def test_public_surface(self):
         public = {n for n in dir(self.api) if not n.startswith('_')}
         self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job', 'clear_recovery',
-                                  'identity_review', 'records_list', 'records_restore_plan',
+                                  'identity_review', 'records_list', 'records_restore_plan', 'records_support',
                                   'open_folder', 'activity'})
 
 

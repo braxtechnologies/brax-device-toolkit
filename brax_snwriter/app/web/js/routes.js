@@ -2,7 +2,7 @@
 export const ROUTES = [
   { id: 'home', label: 'Home', module: 'Placeholder.js' },
   { id: 'pcsetup', label: 'PC Setup', module: 'Unavailable.js' },
-  { id: 'backup', label: 'Backup & Restore', module: 'Placeholder.js' },
+  { id: 'backup', label: 'Backup & Restore', module: 'Backup.js' },
   { id: 'install', label: 'Install OS', module: 'Unavailable.js' },
   { id: 'rescue', label: 'Rescue', module: 'Unavailable.js' },
   { id: 'identity', label: 'Identity', module: 'Placeholder.js' },
