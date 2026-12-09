@@ -3,9 +3,12 @@
 The phone's commands are replaced by local shell scripts with the same contract: the passcode is the
 first line of standard input, the root marker goes to stderr, tar streams on stdout or reads stdin.
 """
+import base64
 import hashlib
+import io
 import json
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -58,7 +61,8 @@ class FullDataTests(unittest.TestCase):
         self.tar_extra = self.restore_extra = ''
         self.now = 0
         self.service = FullDataService(self.root, lambda: 'adb', runner=self.run_command, popen=self.popen,
-                                       reachable=self.reachable, sleep=lambda s: None, clock=self.clock)
+                                       reachable=self.reachable, sleep=lambda s: None, clock=self.clock,
+                                       text_stream=False)
 
     def clock(self):
         self.now += 1
@@ -164,6 +168,30 @@ class FullDataTests(unittest.TestCase):
         result = self.service.run(ctx, self.device(), PASSCODE)
         self.assertTrue(result['changed_while_read'])
         self.assertTrue(any(e['level'] == 'warn' and 'file changed' in e['msg'] for e in ctx.logs))
+
+    def test_encrypted_files_without_their_key_are_left_out_with_a_warning(self):
+        # Seen on a BraX3: fscrypt folders whose key is not loaded; tar goes on past them and exits 2.
+        self.tar_extra = ('tar -C "%s" -cpf - --exclude=./cache --exclude=./lost+found .; '
+                          'echo "tar: ./user-data/phablet/tqFGxRo9: Cannot open: Required key not available" >&2; '
+                          'echo "tar: Exiting with failure status due to previous errors" >&2; echo %s2 >&2; exit 0;'
+                          % (self.phone, fulldata.TAR_DONE))
+        ctx = FakeCtx()
+        result = self.service.run(ctx, self.device(), PASSCODE)
+        self.assertEqual((result['skipped_encrypted_count'], result['skipped_folders']),
+                         (1, ['./user-data/phablet/tqFGxRo9']))
+        self.assertFalse(result['changed_while_read'])
+        folder = self.root / fulldata.FOLDER / result['record_id']
+        manifest = json.loads((folder / 'manifest.json').read_text())
+        self.assertEqual(manifest['skipped_encrypted'], ['./user-data/phablet/tqFGxRo9'])
+        self.assertTrue(any(e['level'] == 'warn' and 'tqFGxRo9' in e['msg'] for e in ctx.logs))
+
+    def test_another_error_beside_an_encrypted_file_still_fails(self):
+        self.tar_extra = ('tar -C "%s" -cpf - --exclude=./cache --exclude=./lost+found .; '
+                          'echo "tar: ./a: Cannot open: Required key not available" >&2; '
+                          'echo "tar: ./b: Read error at byte 0: Input/output error" >&2; echo %s2 >&2; exit 0;'
+                          % (self.phone, fulldata.TAR_DONE))
+        with self.assertRaisesRegex(ValueError, 'could not pack its data'):
+            self.backup()
 
     def test_a_copy_that_ends_without_tars_status_is_not_a_backup(self):
         self.tar_extra = 'head -c 20480 /dev/zero; exit 0;'      # the stream ends, as when the cable is pulled
@@ -295,6 +323,161 @@ class FullDataTests(unittest.TestCase):
     def test_job_kinds(self):
         kinds = fulldata.job_kinds(self.service, None)
         self.assertEqual({k: v[1] for k, v in kinds.items()}, {'records.full': False, 'records.full_restore': True})
+
+
+class EncryptedSkipTests(unittest.TestCase):
+    """Which tar failures leave out encrypted files and which still fail the backup (no shell needed)."""
+
+    def test_only_missing_key_errors_are_skipped(self):
+        said = (f'{fulldata.ROOT_OK}\n'
+                'tar: ./user-data/phablet/tqFG/DM0b: Cannot open: Required key not available\n'
+                'tar: ./user-data/phablet/PtKE: Cannot open: Required key not available\n'
+                'tar: Exiting with failure status due to previous errors\n'
+                f'{fulldata.TAR_DONE}2\n')
+        self.assertEqual(fulldata._encrypted_skips(said),
+                         (['./user-data/phablet/tqFG/DM0b', './user-data/phablet/PtKE'], False))
+        changed = said.replace('tar: Exiting', 'tar: ./x: file changed as we read it\ntar: Exiting')
+        self.assertEqual(fulldata._encrypted_skips(changed)[1], True)
+        self.assertEqual(fulldata._encrypted_skips(
+            'tar: ./a: Warning: Cannot stat: Required key not available\n')[0], ['./a'])
+
+    def test_any_other_tar_error_is_not_skipped(self):
+        for other in ('tar: ./b: Read error at byte 0: Input/output error',
+                      'tar: ./b: Cannot open: Permission denied',
+                      'tar: Error is not recoverable: exiting now'):
+            said = f'tar: ./a: Cannot open: Required key not available\n{other}\n'
+            self.assertIsNone(fulldata._encrypted_skips(said), other)
+        self.assertIsNone(fulldata._encrypted_skips('tar: Exiting with failure status due to previous errors\n'))
+        self.assertIsNone(fulldata._encrypted_skips(''))
+
+    @staticmethod
+    def _stderr(data):
+        class Pipe:
+            def __init__(self, data):
+                self.data = data
+
+            def read1(self, n):
+                chunk, self.data = self.data[:n], self.data[n:]
+                return chunk
+        errors = fulldata._Stderr(mock.Mock(stderr=Pipe(data)))
+        errors.text()
+        return errors
+
+    def test_hundreds_of_long_messages_are_judged_in_full(self):
+        # As on the phone: 632 items of one encrypted folder, far more than the kept tail of the messages.
+        name = './user-data/phablet/tqFGxRo9A1SqbkW5Cw8ibnAmxDv76WRhi08Y0ngWpf8QXck9CQCYsw/'
+        lines = [f'tar: {name}{"x" * 200}{n}: Cannot open: Required key not available' for n in range(632)]
+        data = '\n'.join([fulldata.ROOT_OK, *lines, fulldata._TAR_FAILED_EXIT, f'{fulldata.TAR_DONE}2', '']).encode()
+        self.assertGreater(len(data), fulldata._STDERR_KEPT)
+        errors = self._stderr(data)
+        self.assertTrue(errors.truncated)
+        self.assertTrue(errors.verdict.encrypted_only())
+        self.assertEqual(errors.verdict.count, 632)
+        self.assertEqual(fulldata._top_folders(errors.verdict.skipped), [name.rstrip('/')])
+        # Another error early on, long since out of the kept tail, still fails the backup.
+        lines.insert(3, 'tar: ./user-data/phablet/a.jpg: Read error at byte 0: Input/output error')
+        data = '\n'.join([*lines, fulldata._TAR_FAILED_EXIT, '']).encode()
+        self.assertFalse(self._stderr(data).verdict.encrypted_only())
+
+
+class _Kept(io.BytesIO):
+    """Standard input of a played process: what was written stays readable after it was closed."""
+
+    def close(self):
+        if not self.closed:
+            self.sent = self.getvalue()
+        super().close()
+
+
+class _Played:
+    """A finished `adb shell` with given output."""
+
+    def __init__(self, stdout=b'', stderr=b''):
+        self.stdin, self.stdout, self.stderr = _Kept(), io.BytesIO(stdout), io.BytesIO(stderr)
+
+    def poll(self):
+        return 0
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        pass
+
+
+class TextStreamTests(unittest.TestCase):
+    """On Windows the adb client changes line ends and stops at Ctrl-Z, so the archive crosses as base64."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode='w') as archive:
+            # Bytes text mode would change: line ends, and Ctrl-Z, where input in text mode ends.
+            for name, data in (('./user-data/a.bin', b'one\ntwo\r\nthree\x1a\n' * 3000), ('./system-data/b', b'\n')):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+        self.archive = packed.getvalue()
+        self.said = f'{fulldata.ROOT_OK}\r\n{fulldata.TAR_DONE}0\r\n'.encode()
+        self.started = []
+        self.out = base64.b64encode(self.archive)
+        self.data, ticks = Path(tmp.name), iter(range(0, 10 ** 9, 50))
+        self.service = FullDataService(self.data, lambda: 'adb', runner=self.run_command, popen=self.popen,
+                                       reachable=lambda adb, serial: True, sleep=lambda s: None,
+                                       clock=lambda: next(ticks), text_stream=True)
+        self.device = {'serial': 'UT1', 'supported': True, 'mode': 'normal', 'profile': profiles.UBUNTU_TOUCH.name,
+                       'fingerprint': profiles.UBUNTU_TOUCH.fingerprint, 'os_label': 'Ubuntu Touch 0.9.8'}
+
+    def run_command(self, argv, **kwargs):
+        if argv[-1] == fulldata.BUILD_CMD:
+            return subprocess.CompletedProcess(argv, 0, 'version device: 0.9.8\n', '')
+        return subprocess.CompletedProcess(argv, 0, '20000 900000000000\n', '')
+
+    def popen(self, argv, **kwargs):
+        command = argv[-1]
+        self.assertIn(command, (fulldata.CHECK_CMD, fulldata.BACKUP_CMD_TEXT, fulldata.RESTORE_CMD_TEXT))
+        proc = _Played(self.out if command == fulldata.BACKUP_CMD_TEXT else b'', self.said)
+        self.started.append((command, proc))
+        return proc
+
+    def test_the_archive_is_saved_as_the_phone_packed_it(self):
+        self.out = self.out[:9999] + b'\r\n' + self.out[9999:] + b'\r\n'   # line ends added on the way
+        result = self.service.run(FakeCtx(), self.device, PASSCODE)
+        saved = Path(result['path'], fulldata.ARCHIVE).read_bytes()
+        self.assertEqual(saved, self.archive)
+        manifest = json.loads(Path(result['path'], 'manifest.json').read_text())
+        self.assertEqual(manifest['sha256'], hashlib.sha256(self.archive).hexdigest())
+        self.assertEqual(manifest['folders'], ['system-data', 'user-data'])
+
+    def test_damaged_or_cut_text_is_not_saved(self):
+        whole = self.out
+        for damaged, said in ((whole[:500] + b'\x1a' + whole[500:], 'damaged'), (whole[:-3], 'stopped in the middle')):
+            self.out = damaged
+            with self.assertRaisesRegex(ValueError, said):
+                self.service.run(FakeCtx(), self.device, PASSCODE)
+        self.assertEqual(list(self.data.rglob('manifest.json')) + list(self.data.rglob(fulldata.ARCHIVE)), [])
+
+    def test_the_restore_sends_text_the_phone_decodes_to_the_archive(self):
+        record = self.service.run(FakeCtx(), self.device, PASSCODE)['record_id']
+        with mock.patch.object(fulldata, '_TEXT_CHUNK', 3 * 1000):
+            self.service.restore(FakeCtx(), self.device, record, PASSCODE, fulldata.RESTORE_WORD)
+        command, proc = self.started[-1]
+        self.assertEqual(command, fulldata.RESTORE_CMD_TEXT)
+        first, _, text = proc.stdin.sent.partition(b'\n')
+        self.assertEqual(first, PASSCODE.encode())
+        self.assertGreater(text.count(b'\n'), 10)
+        self.assertNotIn(b'\x1a', text)
+        self.assertNotIn(b'\r', text)
+        self.assertEqual(base64.b64decode(text.replace(b'\n', b''), validate=True), self.archive)
+
+    def test_text_is_used_on_windows_only(self):
+        for windows in (True, False):
+            with mock.patch.object(fulldata, 'IS_WINDOWS', windows):
+                self.assertEqual(FullDataService(Path('x'))._text, windows)
+        self.assertIn('| base64 -w 0', fulldata.BACKUP_CMD_TEXT)
+        self.assertIn('base64 -d', fulldata.RESTORE_CMD_TEXT)
+        self.assertNotIn('base64', fulldata.BACKUP_CMD + fulldata.RESTORE_CMD)
 
 
 if __name__ == '__main__':

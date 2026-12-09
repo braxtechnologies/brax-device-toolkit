@@ -1,7 +1,8 @@
 """Full backup of an Ubuntu Touch phone (level 4): everything in /userdata as one archive, and back.
 
 Ubuntu Touch keeps apps, app data, settings and the user's files in /userdata as plain ext4, so root
-can read all of it while the phone runs. The backup packs it with the phone's own tar and streams it
+can read all of it while the phone runs, except files encrypted (fscrypt) with a key the phone has not
+loaded: nothing can read those, so they are left out, named in a warning and in the manifest. The backup packs it with the phone's own tar and streams it
 over ADB into fulldata/<record>/userdata.tar: only what is used is copied (not the free space of the
 partition), and nothing is written on the phone. iodéOS is refused: it encrypts its data so that only
 the phone itself can read it.
@@ -18,6 +19,8 @@ The restore writes the archive back over /userdata of the same phone on the same
 then restarts the phone. Files of the archive replace those on the phone; files the archive does not
 have stay. It is meant for a phone that was just reinstalled (or had its device image restored).
 """
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -37,7 +40,7 @@ from brax_snwriter.app.services.dump import SPACE_MARGIN, _mark_failed, _now, _p
 from brax_snwriter.app.services.meta import profile_for
 from brax_snwriter.app.services.selection import selected_device
 from brax_snwriter.app.services.userdata import DEVELOPER_MODE
-from brax_snwriter.platform_support import NO_WINDOW
+from brax_snwriter.platform_support import IS_WINDOWS, NO_WINDOW
 from brax_snwriter.serial_record import _save_exclusive
 
 TITLE = 'Full backup'
@@ -63,8 +66,13 @@ _STDERR_KEPT = 64 * 1024
 # Fixed commands; the passcode is the first line of their standard input (sudo -S), nothing else varies.
 _EXCLUDES = ' '.join(f'--exclude=./{name}' for name in EXCLUDED)
 CHECK_CMD = f"sudo -S -p '' sh -c 'echo {ROOT_OK} >&2'"
-BACKUP_CMD = (f"sudo -S -p '' sh -c 'echo {ROOT_OK} >&2; tar -C {ROOT} -cpf - --numeric-owner "
-              f"--one-file-system {_EXCLUDES} .; echo {TAR_DONE}$? >&2'")
+_PACK = f"tar -C {ROOT} -cpf - --numeric-owner --one-file-system {_EXCLUDES} .; echo {TAR_DONE}$? >&2"
+BACKUP_CMD = f"sudo -S -p '' sh -c 'echo {ROOT_OK} >&2; {_PACK}'"
+# On Windows the adb client passes the streams of `adb shell` through text mode: every LF of the archive
+# arrived as CR LF, and data sent to the phone lost its CRs and ended at the first Ctrl-Z byte (seen with
+# adb 37.0.1 and a BraX3, 2026-12-09; `adb exec-out` gave nothing with this phone). So there the archive
+# crosses as base64 text, which those changes cannot damage: the phone's own base64 encodes or decodes it.
+BACKUP_CMD_TEXT = f"sudo -S -p '' sh -c 'echo {ROOT_OK} >&2; {{ {_PACK}; }} | base64 -w 0'"
 # The restore, as first run on a phone (2026-12-08), stopped for good after 1.8 GB: a freshly installed phone
 # has no clock yet, so tar warned about every file's time stamp, and the phone's adbd, busy feeding tar, did
 # not collect the warnings; meanwhile adbd kept all incoming data in memory (1.2 GB). So here:
@@ -77,18 +85,31 @@ CHECKPOINT = 2048           # records between two checkpoint lines: about 21 MB
 WINDOW = 64 * 1024 * 1024   # bytes the PC may be ahead of what tar has read
 STALL = 300                 # seconds without progress on the phone before the restore is given up
 ERR_FILE = '/run/brax-restore.err'
-RESTORE_CMD = (f"sudo -S -p '' sh -c 'echo {ROOT_OK} >&2; tar -C {ROOT} -xpf - --numeric-owner --overwrite "
-               f"--warning=no-timestamp --checkpoint={CHECKPOINT} "
-               f'--checkpoint-action=exec="echo {CP}\\$TAR_CHECKPOINT" 2>{ERR_FILE}; '
-               f"s=$?; sync; tail -c 3000 {ERR_FILE} >&2; rm -f {ERR_FILE}; echo {TAR_DONE}$s >&2; "
-               "[ $s -eq 0 ] && { (sleep 3; reboot) >/dev/null 2>&1 & }; exit $s'")
+BAD_TEXT_FILE = '/run/brax-restore.b64'   # written by the phone when the base64 text it got was not valid
+BAD_TEXT_STATUS = 74
+
+
+def _restore_cmd(text):
+    """The restore command; with text, the archive arrives as base64 and the phone decodes it."""
+    source = f"{{ base64 -d || echo bad >{BAD_TEXT_FILE}; }} | " if text else ''
+    judged = f"[ -s {BAD_TEXT_FILE} ] && s={BAD_TEXT_STATUS}; rm -f {BAD_TEXT_FILE}; " if text else ''
+    return (f"sudo -S -p '' sh -c 'echo {ROOT_OK} >&2; {source}tar -C {ROOT} -xpf - --numeric-owner --overwrite "
+            f"--warning=no-timestamp --checkpoint={CHECKPOINT} "
+            f'--checkpoint-action=exec="echo {CP}\\$TAR_CHECKPOINT" 2>{ERR_FILE}; '
+            f"s=$?; {judged}sync; tail -c 3000 {ERR_FILE} >&2; rm -f {ERR_FILE}; echo {TAR_DONE}$s >&2; "
+            "[ $s -eq 0 ] && { (sleep 3; reboot) >/dev/null 2>&1 & }; exit $s'")
+
+
+RESTORE_CMD = _restore_cmd(False)
+RESTORE_CMD_TEXT = _restore_cmd(True)
+_TEXT_CHUNK = 3 * 256 * 1024   # a multiple of 3 bytes, so every chunk encodes without padding inside the stream
 USED_CMD = f'df -B1 --output=used,avail {ROOT} | tail -n 1'
 # The phone's label is just "Ubuntu Touch"; its build is in system-image ("version device: 0.9.8-beta-20261207").
 BUILD_CMD = 'system-image-cli -i'
 _BUILD = re.compile(r'^version device:\s*(\S+)\s*$', re.M)
 
 IODEOS_REASON = ('A full backup is available on Ubuntu Touch only: iodéOS encrypts its data so that only the phone '
-                 'itself can read it. Use My data for your files.')
+                 'itself can read it.')
 WRONG_PASSCODE = 'The phone did not accept the passcode. Nothing was changed.'
 
 
@@ -105,6 +126,71 @@ def _passcode(value):
     if not isinstance(value, str) or not value or len(value) > 128 or '\n' in value or '\r' in value or '\x00' in value:
         raise NothingChanged('Type the passcode of the phone (the one that unlocks its screen).')
     return value
+
+
+# Files tar cannot open because they are encrypted (fscrypt) with a key the phone has not loaded, seen on a
+# BraX3 with Ubuntu Touch (2026-12-09): nothing can read them, root included, so they cannot be in any backup.
+# GNU tar goes on past them and exits 2. Only these, warnings about files that changed while read and tar's
+# closing line are accepted; any other error still fails the backup.
+_NO_KEY = re.compile(r'tar: (.+?): (?:Warning: )?Cannot \w+: Required key not available')
+_TAR_CHANGED = re.compile(r'tar: .+: (?:file changed as we read it|file removed before we read it|socket ignored)')
+_TAR_FAILED_EXIT = 'tar: Exiting with failure status due to previous errors'
+
+
+SKIPPED_KEPT = 5000   # paths of left-out encrypted items kept for the manifest; all of them are counted
+
+
+class _TarVerdict:
+    """Sorts tar's messages line by line as they arrive, so a long run of them is judged in full.
+
+    A folder encrypted without its key gives one message per item in it (632 on the phone where this was
+    seen), far more than the kept tail of the messages.
+    """
+
+    def __init__(self):
+        self.skipped, self.count, self.changed, self.other = [], 0, False, False
+        self._rest = b''
+
+    def feed(self, chunk):
+        *lines, self._rest = (self._rest + chunk).split(b'\n')
+        for line in lines:
+            self._line(line.decode('utf-8', 'replace').strip())
+
+    def close(self):
+        if self._rest:
+            self._line(self._rest.decode('utf-8', 'replace').strip())
+            self._rest = b''
+
+    def _line(self, line):
+        if not line.startswith('tar: '):
+            return      # our markers and anything sudo or the shell printed are not tar's verdict
+        found = _NO_KEY.fullmatch(line)
+        if found:
+            self.count += 1
+            if len(self.skipped) < SKIPPED_KEPT:
+                self.skipped.append(found.group(1))
+        elif _TAR_CHANGED.fullmatch(line):
+            self.changed = True
+        elif line != _TAR_FAILED_EXIT:
+            self.other = True
+
+    def encrypted_only(self):
+        """True when tar's only failures were encrypted items without their key."""
+        return self.count > 0 and not self.other
+
+
+def _encrypted_skips(said):
+    """(paths, whether files changed while read) when tar's only failures in said were encrypted items without
+    their key, else None."""
+    verdict = _TarVerdict()
+    verdict.feed(said.encode('utf-8'))
+    verdict.close()
+    return (verdict.skipped, verdict.changed) if verdict.encrypted_only() else None
+
+
+def _top_folders(paths, depth=3):
+    """The distinct leading parts of the left-out paths ('./user-data/phablet/<name>'), for the warning."""
+    return sorted({'/'.join(p.split('/')[:depth + 1]) for p in paths})
 
 
 def _tail(lines, count=3):
@@ -124,6 +210,8 @@ class _Stderr:
     def __init__(self, proc):
         proc.brax_errors = self
         self._pipe, self._kept, self._root = proc.stderr, b'', False
+        self.truncated = False   # True once the start of the messages was dropped
+        self.verdict = _TarVerdict()   # every line of tar's messages, judged as it arrives
         self._thread = threading.Thread(target=self._read, daemon=True)
         self._thread.start()
 
@@ -131,11 +219,17 @@ class _Stderr:
         marker = ROOT_OK.encode('ascii')
         try:
             while chunk := self._pipe.read1(4096):
-                self._kept = (self._kept + chunk)[-_STDERR_KEPT:]
+                self.verdict.feed(chunk)
+                joined = self._kept + chunk
+                if len(joined) > _STDERR_KEPT:
+                    self.truncated = True
+                self._kept = joined[-_STDERR_KEPT:]
                 if not self._root and marker in self._kept:
                     self._root = True
         except (OSError, ValueError):
             pass
+        finally:
+            self.verdict.close()
 
     def text(self):
         self._thread.join(timeout=10)
@@ -163,6 +257,27 @@ class _Checkpoints:
             pass
 
 
+class _FromText:
+    """Decodes the base64 text of the archive as it arrives; line ends, added or not, are dropped."""
+
+    def __init__(self):
+        self._rest = b''
+
+    def feed(self, chunk):
+        data = self._rest + chunk.translate(None, b'\r\n')
+        cut = len(data) - len(data) % 4
+        self._rest = data[cut:]
+        try:
+            return base64.b64decode(data[:cut], validate=True)
+        except binascii.Error:
+            raise ValueError('The copy arrived damaged over USB. Nothing was saved as a verified backup.') from None
+
+    def close(self):
+        if self._rest:
+            raise ValueError('The copy stopped in the middle of the archive. Check the cable and that the phone '
+                             'stays on. Nothing was saved as a verified backup.')
+
+
 def read_archive(path, cancelled=lambda: False):
     """(entries, files, content bytes, top-level names) of a tar read from start to end."""
     entries = files = content = 0
@@ -188,8 +303,10 @@ class FullDataService:
     """Runs the full backup and restore. Every phone-facing call can be replaced in tests."""
 
     def __init__(self, data_root, adb_path=lambda: None, *, runner=subprocess.run, popen=subprocess.Popen,
-                 reachable=None, sleep=time.sleep, clock=time.monotonic):
+                 reachable=None, sleep=time.sleep, clock=time.monotonic, text_stream=None):
         self._root = Path(data_root)
+        # Whether the archive crosses ADB as base64 text (see BACKUP_CMD_TEXT): on Windows.
+        self._text = IS_WINDOWS if text_stream is None else bool(text_stream)
         self._adb_path = adb_path
         self._runner, self._popen = runner, popen
         self._reachable = reachable or (lambda adb, serial: restart.AutoRestart(runner).listed(adb, serial) is True)
@@ -329,7 +446,8 @@ class FullDataService:
             ctx.log({'msg': f'{TITLE}: saving into {out_dir}' + (f' (about {used / 2**30:.1f} GiB used on the phone)'
                                                                 if used else ''), 'level': 'info'})
             ctx.step(STEPS[1])
-            size, digest, changed = self._pull(ctx, adb, serial, passcode, out_dir / ARCHIVE, used)
+            size, digest, changed, skipped, skipped_count = self._pull(ctx, adb, serial, passcode,
+                                                                       out_dir / ARCHIVE, used)
 
             ctx.step(STEPS[2])
             entries, files, content, tops = read_archive(out_dir / ARCHIVE, lambda: ctx.cancelled)
@@ -341,7 +459,8 @@ class FullDataService:
                         'root': ROOT,
                         'archive': ARCHIVE, 'bytes': size, 'sha256': digest, 'entries': entries, 'files': files,
                         'content_bytes': content, 'folders': tops, 'excluded': list(EXCLUDED),
-                        'changed_while_read': changed, 'started': started, 'finished': _now()}
+                        'changed_while_read': changed, 'skipped_encrypted': skipped,
+                        'skipped_encrypted_count': skipped_count, 'started': started, 'finished': _now()}
             payload = json.dumps(manifest, indent=2, sort_keys=True).encode('utf-8')
             _save_exclusive(out_dir / 'manifest.json', payload)
             _save_exclusive(out_dir / 'manifest.sha256', hashlib.sha256(payload).hexdigest().encode('ascii'))
@@ -355,13 +474,19 @@ class FullDataService:
         _private(out_dir)
         ctx.log({'msg': f'{TITLE} saved: {files} files, {size / 2**30:.2f} GiB in {out_dir}', 'level': 'ok'})
         return {'record_id': out_dir.name, 'path': str(out_dir), 'files': files, 'bytes': size,
-                'folders': tops, 'changed_while_read': changed}
+                'folders': tops, 'changed_while_read': changed, 'skipped_encrypted_count': skipped_count,
+                'skipped_folders': _top_folders(skipped)}
 
     def _pull(self, ctx, adb, serial, passcode, target, expected):
-        """Streams the phone's tar into target. Returns (bytes, sha256, whether files changed while read)."""
-        proc = self._start(adb, serial, BACKUP_CMD)
+        """Streams the phone's tar into target.
+
+        Returns (bytes, sha256, whether files changed while read, paths skipped as encrypted without a key
+        (at most SKIPPED_KEPT), how many were skipped).
+        """
+        proc = self._start(adb, serial, BACKUP_CMD_TEXT if self._text else BACKUP_CMD)
         errors = _Stderr(proc)
         digest, size, shown = hashlib.sha256(), 0, -1
+        text = _FromText() if self._text else None
         try:
             try:
                 proc.stdin.write(passcode.encode('utf-8') + b'\n')
@@ -372,6 +497,8 @@ class FullDataService:
                 while chunk := proc.stdout.read1(_CHUNK):
                     if ctx.cancelled:
                         raise JobCancelled()
+                    if text:
+                        chunk = text.feed(chunk)
                     out.write(chunk)
                     digest.update(chunk)
                     size += len(chunk)
@@ -389,11 +516,21 @@ class FullDataService:
         if not errors.seen(ROOT_OK):
             raise ValueError(WRONG_PASSCODE if not size else 'The copy stopped before the phone answered as root.')
         status = re.search(re.escape(TAR_DONE) + r'(\d+)', said)
+        if text and status:
+            text.close()
         if not status:
             raise ValueError('The copy stopped before the phone had packed everything. Check the cable and that the '
                              'phone stays on. Nothing was saved as a verified backup.')
         code = int(status.group(1))
         # GNU tar: 0 = all read, 1 = some files changed while they were read (a running phone), 2 = failed.
+        skipped = []
+        verdict = errors.verdict
+        if code == 2 and size and verdict.encrypted_only():
+            skipped = verdict.skipped
+            code = 1 if verdict.changed else 0
+            ctx.log({'msg': f'{TITLE}: {verdict.count} encrypted item(s) were left out: the phone has not loaded '
+                            f'their key, so nothing can read them. In: {", ".join(_top_folders(skipped))}',
+                     'level': 'warn'})
         if code not in (0, 1) or not size:
             detail = _tail(said)
             raise ValueError('The phone could not pack its data' + (f': {detail}' if detail else '') +
@@ -402,7 +539,7 @@ class FullDataService:
             ctx.log({'msg': f'{TITLE}: some files changed while they were read (the phone was running): '
                             f'{_tail(said) or "no detail"}', 'level': 'warn'})
         ctx.progress(100, 100, log=False)
-        return size, digest.hexdigest(), code == 1
+        return size, digest.hexdigest(), code == 1, skipped, (verdict.count if skipped else 0)
 
     # --- restore ------------------------------------------------------------------------------
 
@@ -504,7 +641,7 @@ class FullDataService:
                          'passcode it had when the backup was made.')}
 
     def _push(self, ctx, adb, serial, passcode, archive, total):
-        proc = self._start(adb, serial, RESTORE_CMD)
+        proc = self._start(adb, serial, RESTORE_CMD_TEXT if self._text else RESTORE_CMD)
         errors, taken = _Stderr(proc), _Checkpoints(proc)
         sent, shown, broken, stalled, code = 0, -1, False, False, None
 
@@ -523,10 +660,10 @@ class FullDataService:
                 proc.stdin.write(passcode.encode('utf-8') + b'\n')
                 proc.stdin.flush()
                 with open(archive, 'rb') as f:
-                    while not stalled and (chunk := f.read(_CHUNK)):
+                    while not stalled and (chunk := f.read(_TEXT_CHUNK if self._text else _CHUNK)):
                         if ctx.cancelled:
                             raise JobCancelled() if sent else _cancelled_before_write()
-                        proc.stdin.write(chunk)
+                        proc.stdin.write(base64.b64encode(chunk) + b'\n' if self._text else chunk)
                         proc.stdin.flush()
                         sent += len(chunk)
                         # Never far ahead of tar: the phone's adbd keeps what tar has not read in memory.
