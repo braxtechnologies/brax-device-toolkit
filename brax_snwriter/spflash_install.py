@@ -112,8 +112,17 @@ def check_download(path, *, sha256=None):
     return {'sha256': actual, 'checksum': None if expected is None else True, 'signature': signature}
 
 
+# The current packages unpack to under 10 GiB. A zip that claims more than this is not an OS package.
+MAX_UNPACKED = 32 * 2**30
+UNPACK_MARGIN = 2**30       # free disk space that must remain after unpacking
+
+
 def extract(zip_path, dest):
-    """Unpacks a whole package zip into dest (a new folder); unsafe paths are refused."""
+    """Unpacks a whole package zip into dest (a new folder); unsafe paths are refused.
+
+    The unpacked size is bounded: the sizes the zip declares must fit under MAX_UNPACKED and in the free
+    disk space, and no file may unpack to more than it declares (a zip can lie about its sizes).
+    """
     dest = Path(dest)
     if dest.is_dir():
         return
@@ -124,7 +133,15 @@ def extract(zip_path, dest):
         bad = [m.filename for m in members if _unsafe_member(m.filename)]
         if bad:
             raise ValueError(f'The package has an unsafe file path: {bad[0]}')
+        declared = sum(m.file_size for m in members)
+        if declared > MAX_UNPACKED:
+            raise ValueError(f'The package would unpack to {declared / 2**30:.0f} GiB, more than any OS package. '
+                             'It is not unpacked.')
         dest.parent.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(dest.parent).free
+        if declared + UNPACK_MARGIN > free:
+            raise ValueError(f'Not enough free disk space to unpack the package: it needs {declared / 2**30:.1f} GiB '
+                             f'in {dest.parent}, {free / 2**30:.1f} GiB are free.')
         work = Path(tempfile.mkdtemp(prefix='.extract-', dir=dest.parent))
         try:
             root = work.resolve()
@@ -136,9 +153,18 @@ def extract(zip_path, dest):
                     target.mkdir(parents=True, exist_ok=True)
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
+                written = 0
                 with z.open(member) as src, open(target, 'xb') as out:
-                    shutil.copyfileobj(src, out, _CHUNK)
+                    while chunk := src.read(_CHUNK):
+                        written += len(chunk)
+                        if written > member.file_size:
+                            raise ValueError(f'{member.filename} unpacks to more than the package declares. '
+                                             'The package is not used.')
+                        out.write(chunk)
             os.replace(work, dest)
+        except zipfile.BadZipFile as exc:   # also a file that unpacks to more than its header declares
+            shutil.rmtree(work, ignore_errors=True)
+            raise ValueError(f'The package is damaged ({exc}). It is not used.') from None
         except BaseException:
             shutil.rmtree(work, ignore_errors=True)
             raise

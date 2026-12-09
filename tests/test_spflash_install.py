@@ -144,6 +144,27 @@ class DownloadCheckTests(TmpCase):
         with self.assertRaisesRegex(ValueError, 'not a valid Brax signature'):
             spflash_install.check_download(target)
 
+    def test_extract_bounds_the_unpacked_size(self):
+        import zipfile
+        bomb = self.tmp / 'bomb.zip'
+        with zipfile.ZipFile(bomb, 'w', zipfile.ZIP_DEFLATED) as z:
+            z.writestr('big.img', b'\0' * 5_000_000)          # 5 MB that compress to a few kB
+        with mock.patch.object(spflash_install, 'MAX_UNPACKED', 1_000_000):
+            with self.assertRaisesRegex(ValueError, 'more than any OS package'):
+                spflash_install.extract(bomb, self.tmp / 'b1')
+        with mock.patch.object(spflash_install.shutil, 'disk_usage', return_value=mock.Mock(free=spflash_install.UNPACK_MARGIN + 1000)):
+            with self.assertRaisesRegex(ValueError, 'Not enough free disk space to unpack'):
+                spflash_install.extract(bomb, self.tmp / 'b2')
+        # A zip whose header declares less than the file really unpacks to.
+        data = bytearray(bomb.read_bytes())
+        real, fake = (5_000_000).to_bytes(4, 'little'), (1000).to_bytes(4, 'little')
+        self.assertEqual(data.count(real), 2)                    # local header and central directory
+        liar = self.tmp / 'liar.zip'
+        liar.write_bytes(bytes(data.replace(real, fake)))
+        with self.assertRaisesRegex(ValueError, 'unpacks to more than the package declares|The package is damaged'):
+            spflash_install.extract(liar, self.tmp / 'b3')
+        self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.startswith(('b1', 'b2', 'b3', '.extract-'))], [])
+
     def test_extract_unpacks_everything_and_refuses_unsafe_paths(self):
         target = make_zip(self.tmp)
         dest = self.tmp / 'out'
