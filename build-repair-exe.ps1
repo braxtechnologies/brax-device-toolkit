@@ -1,9 +1,16 @@
 param([string]$Python = 'python', [string]$Output = "$PSScriptRoot\dist")
 $ErrorActionPreference = 'Stop'
+# Runs Python and fails only on a non-zero exit code. Windows PowerShell 5.1
+# turns redirected native stderr (PyInstaller logs INFO there) into error
+# records, which 'Stop' would treat as fatal; the local 'Continue' avoids that.
+function Invoke-Python([string]$Failure) {
+    $ErrorActionPreference = 'Continue'
+    & $Python @args
+    if ($LASTEXITCODE -ne 0) { throw $Failure }
+}
 New-Item -ItemType Directory -Force $Output | Out-Null
 $Output = (Resolve-Path -LiteralPath $Output).Path
-& $Python "$PSScriptRoot\tools\collect_licenses.py" "$Output\licenses"
-if ($LASTEXITCODE -ne 0) { throw 'Dependency license collection failed.' }
+Invoke-Python 'Dependency license collection failed.' "$PSScriptRoot\tools\collect_licenses.py" "$Output\licenses"
 # Both distributions include Python. Vendor flashing software and USB drivers
 # remain external dependencies; never copy a workstation's vendor folder here.
 $common = @('--noconfirm', '--windowed', '--collect-all', 'webview', '--hidden-import', 'webview.platforms.edgechromium',
@@ -14,14 +21,12 @@ $common = @('--noconfirm', '--windowed', '--collect-all', 'webview', '--hidden-i
     '--add-data', "$PSScriptRoot\brax_snwriter\app\web;brax_snwriter/app/web",
     '--add-data', "$PSScriptRoot\capabilities.json;.",
     '--add-data', "$Output\licenses;licenses")
-& $Python -m PyInstaller @common --onedir `
+Invoke-Python 'Executable build failed.' -m PyInstaller @common --onedir `
     --distpath $Output --workpath "$Output\build" --specpath $Output `
     "$PSScriptRoot\repair_app.py"
-if ($LASTEXITCODE -ne 0) { throw 'Executable build failed.' }
-& $Python -m PyInstaller @common --onefile `
+Invoke-Python 'Standalone executable build failed.' -m PyInstaller @common --onefile `
     --distpath "$Output\standalone" --workpath "$Output\build-onefile" --specpath "$Output\standalone" `
     "$PSScriptRoot\repair_app.py"
-if ($LASTEXITCODE -ne 0) { throw 'Standalone executable build failed.' }
 $release = Join-Path $Output 'release'
 New-Item -ItemType Directory -Force $release | Out-Null
 Copy-Item -LiteralPath "$Output\standalone\BraxRepairTool.exe" -Destination "$release\BraxDeviceToolkit-Windows.exe" -Force

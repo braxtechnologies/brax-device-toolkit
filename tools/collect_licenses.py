@@ -14,7 +14,7 @@ import sys
 FALLBACKS = Path(__file__).resolve().parent.parent / 'licenses'
 # The app (pyserial, pywebview and its Windows dependencies) plus the PyInstaller bootloader.
 WINDOWS_PACKAGES = ('pyserial', 'pywebview', 'bottle', 'proxy_tools', 'typing_extensions',
-                    'pythonnet', 'clr_loader', 'cffi', 'pycparser', 'pyinstaller')
+                    'pythonnet', 'clr_loader', 'cffi', 'pycparser', 'truststore', 'pyinstaller')
 # Some wheels omit their licence file; these copies are kept in the repository (see THIRD_PARTY_NOTICES.md).
 FALLBACK_NOTICES = {('pyserial', '3.5'): 'pyserial-3.5-LICENSE.txt',
                     ('proxy_tools', '0.1.0'): 'proxy_tools-0.1.0-LICENSE.txt'}

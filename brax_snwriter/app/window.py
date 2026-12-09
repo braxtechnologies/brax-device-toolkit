@@ -31,7 +31,25 @@ def closing_guard(jobs, bus):
     return on_closing
 
 
+def use_system_certificates():
+    """On Windows, verify HTTPS through the Windows certificate store instead of OpenSSL's own.
+
+    Python's OpenSSL only sees root certificates already in the store and cannot fetch a missing
+    intermediate, so a chain such as Let's Encrypt YE1 -> Root YE -> ISRG Root X2 fails with
+    CERTIFICATE_VERIFY_FAILED although Windows (and every browser) trusts it. Verification stays on.
+    """
+    if sys.platform != 'win32':
+        return False
+    try:
+        import truststore
+    except ImportError:
+        return False
+    truststore.inject_into_ssl()
+    return True
+
+
 def main(argv):
+    use_system_certificates()
     parser = argparse.ArgumentParser(prog='brax-device-toolkit')
     parser.add_argument('--mock', action='store_true', help='Use simulated devices')
     parser.add_argument('--data-dir', type=Path, help='Override the data directory')

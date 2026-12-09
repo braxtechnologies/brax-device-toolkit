@@ -4,7 +4,8 @@ Brax source code is covered by LICENSE. Dependencies retain their own licenses.
 Packaged Windows builds include Python (PSF license), pyserial (BSD), pywebview
 (BSD 3-Clause) and the packages it uses on Windows: pythonnet (MIT), clr_loader
 (MIT), cffi (MIT), pycparser (BSD 3-Clause), bottle (MIT), proxy_tools (MIT) and
-typing_extensions (PSF). pywebview also carries Microsoft's WebView2 SDK DLLs
+typing_extensions (PSF), plus truststore (MIT), which makes HTTPS downloads verify
+certificates through the Windows certificate store. pywebview also carries Microsoft's WebView2 SDK DLLs
 (see `licenses/webview2-NOTICE.txt`); the WebView2 runtime itself is part of
 Windows and is not bundled. The PyInstaller bootloader is included under the GPL
 with its distribution exception. Tcl/Tk is no longer bundled. Preserve the

@@ -39,6 +39,13 @@ class CollectLicensesTests(unittest.TestCase):
         self.assertTrue(set(tool.QT_NOTICES) <= names)
         self.assertNotIn('webview2-NOTICE.txt', names)
 
+    def test_windows_downloads_verify_through_the_windows_certificate_store(self):
+        text = (ROOT / 'requirements.txt').read_text(encoding='utf-8')
+        self.assertIn('truststore==0.10.5; sys_platform == "win32"', text)
+        self.assertIn('truststore', load_collect_licenses().WINDOWS_PACKAGES)
+        self.assertIn('truststore.inject_into_ssl()',
+                      (ROOT / 'brax_snwriter' / 'app' / 'window.py').read_text(encoding='utf-8'))
+
     def test_jenkins_pipeline_builds_signs_and_publishes_only_on_request(self):
         text = (ROOT / 'jenkins' / 'build.pipeline').read_text(encoding='utf-8')
         for needle in ("name: 'PUBLISH_ARTIFACTS',\n            defaultValue: false", './linux/build-appimage.sh dist',
