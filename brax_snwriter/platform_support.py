@@ -5,6 +5,7 @@ USB locations use pySerial's format on both systems: ``<bus>-<port>[.<port>...]`
 optionally followed by ``:<config>.<interface>``. Windows derives it from PnP
 location paths; Linux reads it directly from sysfs.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -32,6 +33,62 @@ def usb_interface(location):
     """Interface number from '1-2:x.1' (Windows) or '1-2:1.1' (Linux), else None."""
     match = re.fullmatch(r'[^:]+:[^.]+\.(\d+)', location or '')
     return int(match.group(1)) if match else None
+
+
+def port_interface(location, windows=None):
+    """Interface number of a serial port's pySerial location.
+
+    Windows names the interface only for a composite device (USBMI in its location path), so a port
+    of a device with a single function has no suffix there: that function is interface 0. Linux
+    always names it.
+    """
+    interface = usb_interface(location)
+    if interface is None and (IS_WINDOWS if windows is None else windows) and location and ':' not in location:
+        return 0
+    return interface
+
+
+def usb_location_from_path(path):
+    """pySerial's '<bus>-<port>[.<port>...]' from a Windows PnP location path (…#USBROOT(0)#USB(4))."""
+    parts = list(re.finditer(r'USBROOT\((\d+)\)|#USB\((\d+)\)', path))
+    if len(parts) < 2 or parts[0].group(1) is None:
+        raise ValueError('Windows did not provide a usable USB topology path')
+    return str(int(parts[0].group(1))+1)+'-'+'.'.join(p.group(2) for p in parts[1:])
+
+
+_WINDOWS_SERIAL = re.compile(r'[A-Za-z0-9]{1,32}')
+
+
+def windows_usb_location(serial, pids=(0x201c, 0x201d), run=subprocess.check_output):
+    """Physical USB location of the Android-mode phone whose USB serial is ``serial`` (Windows).
+
+    Reads the PnP location paths of USB\\VID_0E8D&PID_<pid>\\<serial>. Normal-mode PID is 0x201c
+    (BaseOS, iodeOS) or 0x201d (Ubuntu Touch). The result matches pySerial's Windows port locations,
+    so later META/preloader ports can be tied to the same physical connection.
+    """
+    if not _WINDOWS_SERIAL.fullmatch(serial or ''):
+        raise ValueError('Not a USB serial number: ' + repr(serial))
+    exe = Path(os.environ.get('SystemRoot', r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    locations = set()
+    for pid in pids:
+        script = ("$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+                  f"$p=Get-PnpDeviceProperty -InstanceId 'USB\\VID_0E8D&PID_{pid:04X}\\{serial}' "
+                  "-KeyName DEVPKEY_Device_LocationPaths; @($p.Data) | ConvertTo-Json -Compress")
+        try:
+            raw = run([str(exe), '-NoProfile', '-NonInteractive', '-Command', script],
+                      timeout=25, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+        except subprocess.CalledProcessError:
+            continue  # no device under this PID
+        paths = json.loads(raw.decode('utf-8-sig')) if raw.strip() else []
+        if isinstance(paths, str):
+            paths = [paths]
+        locations |= {usb_location_from_path(p) for p in paths if 'USBROOT(' in p}
+    if not locations:
+        raise ValueError('The phone is visible to ADB, but Windows did not report it as a USB device '
+                         '(0e8d:201c/201d). Connect it directly by USB cable and check again.')
+    if len(locations) > 1:
+        raise ValueError('USB location is ambiguous; no phone was rebooted')
+    return locations.pop()
 
 
 def is_adb(value):

@@ -1,11 +1,9 @@
 """Read-only USB topology lookup (Windows PnP or Linux sysfs) for an explicitly selected phone."""
-import json
 import os
-from pathlib import Path
 import re
 import subprocess
 from . import profiles
-from .platform_support import NO_WINDOW, linux_usb_location
+from .platform_support import NO_WINDOW, linux_usb_location, usb_location_from_path, windows_usb_location  # noqa: F401
 
 
 def adb_states(output):
@@ -23,13 +21,6 @@ def debugging_guidance(state):
         return 'Phone is not in normal Android mode. Boot Android before checking USB debugging.'
     return ('Phone not visible to ADB. Enable Developer options and USB debugging, unlock the phone, '
             'and check the data cable/USB driver. If already in META mode, use Detect META phone in Advanced tools.')
-
-
-def usb_location_from_path(path):
-    parts = list(re.finditer(r'USBROOT\((\d+)\)|#USB\((\d+)\)', path))
-    if len(parts) < 2 or parts[0].group(1) is None:
-        raise ValueError('Windows did not provide a usable USB topology path')
-    return str(int(parts[0].group(1))+1)+'-'+'.'.join(p.group(2) for p in parts[1:])
 
 
 DEVICE_SERIAL = re.compile(r'[A-Za-z0-9]{16}')
@@ -80,19 +71,4 @@ def check_connection(adb, serial, operation='imei'):
     if os.name != 'nt':
         return {**result,'usb_location':linux_usb_location(serial)}
     # Serial is restricted to 16 ASCII alphanumeric characters above.
-    exe = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-    locations = set()
-    for pid in ('PID_201C','PID_201D'):
-        script = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
-        script += f"$p=Get-PnpDeviceProperty -InstanceId 'USB\\VID_0E8D&{pid}\\{serial}' -KeyName DEVPKEY_Device_LocationPaths; @($p.Data) | ConvertTo-Json -Compress"
-        try:
-            raw = subprocess.check_output([str(exe),'-NoProfile','-NonInteractive','-Command',script],
-                                          timeout=25,stderr=subprocess.PIPE,creationflags=NO_WINDOW)
-        except subprocess.CalledProcessError:
-            continue  # no device under this PID
-        paths = json.loads(raw.decode('utf-8-sig'))
-        if isinstance(paths,str):paths=[paths]
-        locations |= {usb_location_from_path(p) for p in paths if 'USBROOT(' in p}
-    if len(locations)!=1:
-        raise ValueError('USB location is ambiguous; no phone was rebooted')
-    return {**result,'usb_location':locations.pop()}
+    return {**result,'usb_location':windows_usb_location(serial)}

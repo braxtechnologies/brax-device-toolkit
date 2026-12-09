@@ -516,17 +516,16 @@ class JobKindTests(RecordsTestBase):
 
 
 class MetaHelperTests(unittest.TestCase):
-    def test_ubuntu_touch_identity_refused_up_front_on_windows(self):
-        with mock.patch.object(meta.platform_support, 'IS_WINDOWS', True):
-            support = records_module.identity_support(ut_device())
-            self.assertFalse(support['supported'])
-            self.assertIn('not yet supported on Windows', support['reason'])
-            with mock.patch.object(meta, 'boot_meta_from_preloader') as boot:
-                with self.assertRaisesRegex(ValueError, 'not yet supported on Windows'):
-                    meta.enter_meta(FakeCtx(), ut_device(), profiles.UBUNTU_TOUCH, None)
-            boot.assert_not_called()
-        with mock.patch.object(meta.platform_support, 'IS_WINDOWS', False):
-            self.assertTrue(records_module.identity_support(ut_device())['supported'])
+    def test_ubuntu_touch_identity_on_windows_needs_the_usb_port(self):
+        for windows in (True, False):
+            with mock.patch.object(meta.platform_support, 'IS_WINDOWS', windows):
+                self.assertTrue(records_module.identity_support(ut_device())['supported'])
+        # Without the phone's USB port nothing is started: no restart, no preloader watch.
+        with mock.patch.object(meta.platform_support, 'IS_WINDOWS', True), \
+                mock.patch.object(meta, 'boot_meta_from_preloader') as boot:
+            with self.assertRaisesRegex(ValueError, 'developer mode'):
+                meta.enter_meta(FakeCtx(), ut_device(usb_location=None), profiles.UBUNTU_TOUCH, None)
+        boot.assert_not_called()
 
     def test_enter_meta_without_adb_waits_for_restart(self):
         ctx = FakeCtx()

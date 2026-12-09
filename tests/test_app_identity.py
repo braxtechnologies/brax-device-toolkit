@@ -242,15 +242,10 @@ class PrepareTests(IdentityTestBase):
         fakes.mocks['enter_meta'].assert_not_called()
         self.assertIsNone(self.service.prepared())
 
-    def test_ubuntu_touch_identity_refused_on_windows(self):
-        fakes = EngineFakes(self, [])
+    def test_ubuntu_touch_identity_is_offered_on_windows(self):
         with mock.patch.object(meta.platform_support, 'IS_WINDOWS', True):
             status = self.service.status(ut_device())
-            self.assertFalse(status['supported'])
-            self.assertIn('not yet supported on Windows', status['reason'])
-            with self.assertRaisesRegex(ValueError, 'not yet supported on Windows'):
-                self.service.prepare(FakeCtx(), ut_device())
-        fakes.mocks['enter_meta'].assert_not_called()
+        self.assertTrue(status['supported'], status)
 
     def test_support_reason_for_iodeos(self):
         iode = ut_device(os_family='iodeos', fingerprint=profiles.IODEOS.fingerprint, profile='iodeos')

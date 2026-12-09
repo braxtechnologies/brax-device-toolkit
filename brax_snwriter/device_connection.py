@@ -7,7 +7,7 @@ from .meta_boot import enter_meta
 from .session import open_serial, MetaSession
 from .serial_record import BASEOS_FINGERPRINT, validate_serial
 from .profiles import BASEOS, UBUNTU_TOUCH
-from .platform_support import NO_WINDOW, usb_device_location, usb_interface
+from .platform_support import NO_WINDOW, port_interface, usb_device_location
 
 
 def return_normal(adb, port, serial_number, *, timeout=180, report=None, expected_after=None, profile=BASEOS):
@@ -135,7 +135,7 @@ def _negotiate_meta(serial_number, matching_ports, profile, timeout, report, reb
         ports = matching_ports()
         preloader = [p for p in ports if p.pid == 0x2000 and p.device]
         ap = [p for p in ports if p.pid == 0x200e and p.device
-              and usb_interface(p.location) == profile.meta_interface]
+              and port_interface(p.location) == profile.meta_interface]
         if len(preloader) > 1 or len(ap) > 1:
             raise RuntimeError("ambiguous USB endpoints; no selection made")
         if preloader and not negotiated:

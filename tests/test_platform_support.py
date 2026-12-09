@@ -26,11 +26,57 @@ class LocationParsing(unittest.TestCase):
         self.assertIsNone(host.usb_interface(None))
         self.assertEqual(host.usb_device_location('3-1.2:1.0'), '3-1.2')
 
+    def test_port_interface_of_a_single_function_device_on_windows(self):
+        # Windows names the interface only for composite devices (USBMI in the location path).
+        self.assertEqual(host.port_interface('1-4', windows=True), 0)
+        self.assertEqual(host.port_interface('1-4:x.1', windows=True), 1)
+        self.assertIsNone(host.port_interface('1-4', windows=False))
+        self.assertEqual(host.port_interface('1-4:1.0', windows=False), 0)
+        self.assertIsNone(host.port_interface(None, windows=True))
+        self.assertIsNone(host.port_interface('', windows=True))
+
     def test_serial_ports_for_both_hosts(self):
         for good in ('COM5', 'com12', '/dev/ttyACM0', '/dev/ttyUSB3'):
             self.assertTrue(host.is_serial_port(good), good)
         for bad in ('', 'COM0', '/dev/ttyS0', '/dev/ttyACM0;x', 'ttyACM0', None):
             self.assertFalse(host.is_serial_port(bad), bad)
+
+
+class WindowsLocation(unittest.TestCase):
+    PATHS = b'["PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(4)","ACPI(_SB_)#ACPI(PCI0)#ACPI(XHC_)#ACPI(RHUB)#ACPI(HS04)"]'
+
+    def runner(self, by_pid):
+        calls = []
+
+        def run(argv, **kwargs):
+            script = argv[-1]
+            calls.append(script)
+            for pid, reply in by_pid.items():
+                if f'PID_{pid}\\' in script:
+                    return reply
+            raise host.subprocess.CalledProcessError(1, argv)
+        return run, calls
+
+    def test_location_of_an_ubuntu_touch_phone(self):
+        run, calls = self.runner({'201D': self.PATHS})
+        self.assertEqual(host.windows_usb_location('JVNRH6LR9XAQEEON', run=run), '1-4')
+        self.assertEqual(len(calls), 2)
+        self.assertIn("USB\\VID_0E8D&PID_201C\\JVNRH6LR9XAQEEON", calls[0])
+
+    def test_no_device_and_ambiguous_location_are_refused(self):
+        run, _ = self.runner({})
+        with self.assertRaisesRegex(ValueError, 'did not report it'):
+            host.windows_usb_location('JVNRH6LR9XAQEEON', run=run)
+        run, _ = self.runner({'201C': b'"PCIROOT(0)#USBROOT(0)#USB(1)"', '201D': self.PATHS})
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            host.windows_usb_location('JVNRH6LR9XAQEEON', run=run)
+
+    def test_serial_never_reaches_the_script_unchecked(self):
+        run, calls = self.runner({'201D': self.PATHS})
+        for bad in ("X'; Remove-Item C:\\", 'A B', '', None):
+            with self.assertRaises(ValueError):
+                host.windows_usb_location(bad, run=run)
+        self.assertEqual(calls, [])
 
 
 class LinuxSysfs(unittest.TestCase):

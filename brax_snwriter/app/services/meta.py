@@ -15,10 +15,11 @@ from brax_snwriter.discovery import check_connection
 from brax_snwriter.platform_support import usb_device_location
 
 # Without ADB (Ubuntu Touch) service mode is entered from the preloader on the phone's USB port.
-# The device monitor learns that port from sysfs on Linux only, and the Windows path has not been
-# tested on hardware, so this beta refuses it up front instead of failing after a restart.
-WINDOWS_MANUAL_RESTART_REASON = ('Identity on {label} is not yet supported on Windows in this beta. '
-                                 'Use the toolkit on Linux for this phone.')
+# The device monitor learns that port from sysfs on Linux and, on Windows, from the PnP location
+# paths of the phone while ADB lists it (developer mode). Without it the entry stops before any restart.
+UNKNOWN_PORT = 'The USB port of this phone is not known. Unplug it, plug it in again and retry.'
+UNKNOWN_PORT_WINDOWS = ('The USB port of this phone is not known. On Windows it is found while the phone is '
+                        'listed by ADB: turn on developer mode on the phone, allow this PC, then retry.')
 
 _STATE_TEXT = {
     'reboot_requested': 'Restarting the phone into service mode',
@@ -40,9 +41,11 @@ def _reporter(ctx):
 
 
 def platform_refusal(profile):
-    """Why this PC cannot run identity operations for the profile, or None."""
-    if not profile.adb and platform_support.IS_WINDOWS:
-        return WINDOWS_MANUAL_RESTART_REASON.format(label=profile.label)
+    """Why this PC cannot run identity operations for the profile, or None.
+
+    None on both Windows and Linux: a phone whose USB port is unknown is stopped in enter_meta,
+    before anything is sent to it.
+    """
     return None
 
 
@@ -133,7 +136,7 @@ def enter_meta(ctx, device, profile, adb, operation='imei', *, restarter=None):
             raise ValueError(refusal)
         location = usb_device_location(device.get('usb_location'))
         if not location:
-            raise ValueError('The USB port of this phone is not known. Unplug it, plug it in again and retry.')
+            raise ValueError(UNKNOWN_PORT_WINDOWS if platform_support.IS_WINDOWS else UNKNOWN_PORT)
         restarter = restarter or restart.AutoRestart()
         if restarter.applies(device, adb):
             result = _boot_with_auto_restart(ctx, device, profile, adb, location, report, restarter)

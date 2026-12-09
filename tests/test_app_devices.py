@@ -100,6 +100,38 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(bus.events[-1]['type'], 'devices')
         self.assertEqual(bus.events[-1]['selected'], serial)
 
+    def test_windows_location_is_looked_up_once_per_phone(self):
+        serial, props = IODE['props']['ro.serialno'], IODE['props']
+        lookups = []
+
+        def lookup(found):
+            lookups.append(found)
+            if isinstance(found, Exception):
+                raise found
+            return found
+        replies = iter([ValueError('not yet'), '1-4', '1-4'])
+        listing = {'now': f'{serial}\tdevice usb:1-4 transport_id:5\n'}
+        runner = fake_runner(None, {serial: props})
+
+        def run(args, **kwargs):
+            if args[1:] == ['devices', '-l']:
+                return subprocess.CompletedProcess(args, 0, listing['now'], '')
+            return runner(args, **kwargs)
+        mon = DeviceMonitor(Bus(), lambda: '/usr/bin/adb', runner=run, ports=lambda: [], usb_root=None,
+                            windows_location_fn=lambda s: lookup(next(replies)))
+        self.assertIsNone(mon.snapshot()[0].usb_location)       # failed: not retried on every poll
+        self.assertIsNone(mon.snapshot()[0].usb_location)
+        self.assertEqual(len(lookups), 1)
+        mon._windows_locations[serial] = (None, -1e9)          # the retry delay has passed
+        self.assertEqual(mon.snapshot()[0].usb_location, '1-4')
+        self.assertEqual(mon.snapshot()[0].usb_location, '1-4')  # kept while the phone is listed
+        self.assertEqual(len(lookups), 2)
+        listing['now'] = ''                                     # unplugged: looked up again when back
+        mon.snapshot()
+        listing['now'] = f'{serial}\tdevice usb:1-4 transport_id:6\n'
+        self.assertEqual(mon.snapshot()[0].usb_location, '1-4')
+        self.assertEqual(len(lookups), 3)
+
     def test_unchanged_poll_emits_once(self):
         serial = IODE['props']['ro.serialno']
         mon, bus = monitor(fake_runner(IODE['adb_devices'], {serial: IODE['props']}))

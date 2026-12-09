@@ -1,11 +1,13 @@
 """Polls for connected phones and describes them for the UI.
 
-Polling only enumerates: ADB queries, serial-port listing and sysfs. It never opens a serial
+Polling only enumerates: ADB queries, serial-port listing and sysfs (on Windows, the PnP location
+paths of an ADB phone). It never opens a serial
 port or starts a META session, so it cannot disturb a running job or a phone in service mode.
 """
 import re
 import subprocess
 import threading
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
@@ -21,6 +23,7 @@ VENDOR = 0x0e8d
 PID_ANDROID, PID_ANDROID_UT, PID_META, PID_BROM, PID_PRELOADER = 0x201c, 0x201d, 0x200e, 0x0003, 0x2000
 CHIP = 'MT6835'
 ADB_TIMEOUT = 10
+WINDOWS_LOCATION_RETRY = 30   # seconds before a failed Windows USB location lookup is tried again
 _IODE_FINGERPRINT = re.compile(r'BraX/lineage_brax3/brax3:\d+/[^/:]+/[^/:]+:user/release-keys')
 _IODE_DISPLAY = re.compile(r'iode[-_ ]?v?(\d+(?:\.\d+)*)', re.I)
 _LINEAGE_VERSION = re.compile(r'\d+(?:\.\d+)*')
@@ -95,7 +98,7 @@ def _bootloader(props):
 
 class DeviceMonitor:
     def __init__(self, bus, adb_path_fn, interval=2.0, runner=subprocess.run, ports=comports,
-                 usb_root=None, location_fn=platform_support.linux_usb_location):
+                 usb_root=None, location_fn=platform_support.linux_usb_location, windows_location_fn=None):
         self._bus = bus
         self._adb_path_fn = adb_path_fn
         self._interval = interval
@@ -105,6 +108,13 @@ class DeviceMonitor:
         self._usb_root = usb_root if usb_root is not None else \
             (None if platform_support.IS_WINDOWS else platform_support.SYSFS_USB)
         self._location_fn = location_fn
+        # Windows has no sysfs: the location comes from the PnP location paths (one PowerShell call),
+        # so it is looked up once per phone and kept while ADB lists it. Ubuntu Touch identity needs it
+        # to catch the preloader on the same physical port.
+        if windows_location_fn is None and platform_support.IS_WINDOWS and self._usb_root is None:
+            windows_location_fn = platform_support.windows_usb_location
+        self._windows_location_fn = windows_location_fn
+        self._windows_locations = {}   # serial -> (location or None, time.monotonic() of the lookup)
         self._lock = threading.Lock()
         self._devices = []
         self._selected = None
@@ -228,6 +238,8 @@ class DeviceMonitor:
             states = adb_states(self._adb(adb, 'devices', '-l'))
         except Exception as exc:  # noqa: BLE001 - any ADB failure is shown, then polling goes on
             return [], f'ADB failed, so phones with USB debugging are not listed: {str(exc) or type(exc).__name__}'
+        for gone in set(self._windows_locations) - set(states):
+            del self._windows_locations[gone]   # unplugged: it may come back on another port
         return [self._adb_device(adb, serial, state) for serial, state in states.items()], None
 
     def _adb_device(self, adb, serial, state):
@@ -270,12 +282,26 @@ class DeviceMonitor:
             return None
 
     def _location(self, serial):
+        if self._usb_root is None and self._windows_location_fn is not None:
+            return self._windows_location(serial)
         if self._usb_root is None:
             return None
         try:
             return self._location_fn(serial, root=self._usb_root)
         except Exception:
             return None
+
+    def _windows_location(self, serial):
+        """The cached Windows USB location of an ADB phone; a failed lookup is retried after a while."""
+        location, at = self._windows_locations.get(serial, (None, None))
+        if location or (at is not None and time.monotonic() - at < WINDOWS_LOCATION_RETRY):
+            return location
+        try:
+            location = self._windows_location_fn(serial) or None
+        except Exception:  # noqa: BLE001 - an unknown location only disables what needs it
+            location = None
+        self._windows_locations[serial] = (location, time.monotonic())
+        return location
 
     def _port_devices(self):
         found = []
