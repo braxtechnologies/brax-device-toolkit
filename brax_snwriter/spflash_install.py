@@ -38,7 +38,8 @@ from brax_snwriter import minisign
 from brax_snwriter.platform_support import IS_WINDOWS, NO_WINDOW
 from brax_snwriter.spflash_dump import (BUILTIN_DIR, BUILTIN_FILES, FACTORY_PARTITIONS, SYSTEM_OS, USERDATA,
                                         DumpCancelled, DumpError,
-                                        _CONNECT_ARGS, _GENERAL, _exact_attrs, _is_connected, _kill_tree,
+                                        _CONNECT_ARGS, _GENERAL, _exact_attrs, _follow_tool_log, _is_connected,
+                                        _kill_tree,
                                         _locate, _os_hint, _scatter_path, _unsafe_member, tool_command)
 
 PLATFORM = 'MT6835'
@@ -654,6 +655,10 @@ def run_install(tool, config_path, *, plan, images, log_dir, on_progress, should
 
     Cancelling is honoured only until the tool has connected: a write that has started is never
     interrupted by this function, because a half-written phone may not start.
+
+    The tool's output is read from its stdout and from its own log in ``log_dir``: on Windows the tool
+    writes only the log (its stdout ends at once, while it is still waiting for the phone). The first of
+    the two to report the connection, progress or the end of the write is followed from then on.
     """
     validate_config(config_path, plan, images, log_dir, method=method, backup_dir=backup_dir)
     done_marker = _done_marker(method)
@@ -668,31 +673,49 @@ def run_install(tool, config_path, *, plan, images, log_dir, on_progress, should
     except OSError as exc:
         raise InstallError(f'SP Flash Tool could not start: {exc}') from None
 
-    lines = queue.Queue()
+    lines = queue.Queue()   # (source, line); line None once that source has ended
 
     def read():
         try:
             for raw in proc.stdout:
-                lines.put(raw.rstrip('\r\n'))
+                lines.put(('stdout', raw.rstrip('\r\n')))
         except (OSError, ValueError):
             pass
         finally:
-            lines.put(None)
+            lines.put(('stdout', None))
 
-    reader = threading.Thread(target=read, name='spflash-output', daemon=True)
-    reader.start()
+    def follow():
+        try:
+            _follow_tool_log(log_dir, proc, lambda text: lines.put(('log', text)))
+        except Exception:  # noqa: BLE001 - the log is a second source; stdout still counts
+            pass
+        finally:
+            lines.put(('log', None))
+
+    readers = [threading.Thread(target=read, name='spflash-output', daemon=True),
+               threading.Thread(target=follow, name='spflash-log', daemon=True)]
+    for thread in readers:
+        thread.start()
     start = time.monotonic()
     tail, connected, written, finished = [], False, False, False
+    source, ended = None, set()
     try:
         if on_started:
             on_started()
         while True:
             try:
-                line = lines.get(timeout=0.1)
+                origin, line = lines.get(timeout=0.1)
             except queue.Empty:
-                line = ''
+                origin, line = None, ''
             if line is None:
-                break
+                ended.add(origin)
+                if len(ended) == len(readers):
+                    break
+                line = ''
+            if line and source is not None and origin != source:
+                line = ''       # the same run as told by the other source
+            if line and source is None and (_is_connected(line) or _SENT.search(line) or done_marker in line):
+                source = origin
             if line:
                 tail = (tail + [line])[-15:]
                 if on_line:
@@ -725,7 +748,8 @@ def run_install(tool, config_path, *, plan, images, log_dir, on_progress, should
     finally:
         if not finished and proc.poll() is None:
             _kill_tree(proc)
-        reader.join(timeout=5)
+        for thread in readers:
+            thread.join(timeout=5)
         if proc.stdout:
             proc.stdout.close()
     if code != 0 or not written:

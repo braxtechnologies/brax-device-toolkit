@@ -272,10 +272,23 @@ class ConfigTests(TmpCase):
 
 
 FAKE_TOOL = textwrap.dedent('''
-    import sys, time
+    import os, sys, time
     mode = sys.argv[1]
+    log = None
+    if mode in ('logonly', 'both'):     # the Windows tool writes its own log; its stdout ends at once
+        folder = os.path.join(sys.argv[2], 'SP_FT_V6_Dump_x')
+        os.makedirs(folder)
+        log = open(os.path.join(folder, 'QT_FLASH_TOOL_V6.log'), 'w')
+    if mode == 'logonly':
+        sys.stdout.close()
+        os.close(1)
+        time.sleep(1.5)                 # still waiting for the phone, long after stdout ended
     def say(line):
-        print(line, flush=True)
+        if log:
+            log.write('12/09/2026 06:19:41.577 SPFlashToolV6[1][2][D]: ' + line + '(X.cpp,1)\\n')
+            log.flush()
+        if mode != 'logonly':
+            print(line, flush=True)
     if mode == 'never':
         time.sleep(30)
     say('Scanning USB port...')
@@ -308,7 +321,7 @@ class RunInstallTests(ConfigTests):
     def run_tool(self, mode, cancel=lambda: False, **kwargs):
         def popen(argv, **kw):
             self.argvs.append(argv)
-            return subprocess.Popen([sys.executable, str(self.fake), mode], **kw)
+            return subprocess.Popen([sys.executable, str(self.fake), mode, str(self.logs)], **kw)
 
         return spflash_install.run_install(
             str(self.tool), self.config, plan=self.plan, images=self.images, log_dir=str(self.logs),
@@ -319,6 +332,17 @@ class RunInstallTests(ConfigTests):
     def test_success_reports_progress_by_the_tools_names(self):
         self.assertEqual(self.run_tool('ok'), {'connected': True})
         self.assertEqual(self.argvs, [['sh', str(self.tool), '-i', str(self.config)]])
+        self.assertEqual(self.events, ['started', 'connected'])
+        self.assertEqual(self.progress, [('scatter-file', 100), ('preloader', 50), ('md1img_a', 100), ('super', 7)])
+
+    def test_the_tools_own_log_is_followed_when_stdout_is_silent(self):
+        # As on Windows: stdout ends while the tool still waits for the phone; only its log tells the run.
+        self.assertEqual(self.run_tool('logonly'), {'connected': True})
+        self.assertEqual(self.events, ['started', 'connected'])
+        self.assertEqual(self.progress, [('scatter-file', 100), ('preloader', 50), ('md1img_a', 100), ('super', 7)])
+
+    def test_a_tool_that_writes_stdout_and_its_log_is_counted_once(self):
+        self.assertEqual(self.run_tool('both'), {'connected': True})
         self.assertEqual(self.events, ['started', 'connected'])
         self.assertEqual(self.progress, [('scatter-file', 100), ('preloader', 50), ('md1img_a', 100), ('super', 7)])
 
