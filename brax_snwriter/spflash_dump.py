@@ -33,6 +33,10 @@ TOOL_NAMES = (('SPFlashToolV6.exe', 'flash_tool.exe') if IS_WINDOWS
               else ('SPFlashToolV6.sh', 'flash_tool.sh', 'SPFlashToolV6'))
 _PROGRESS = re.compile(r'(\d{1,3})% of data readback to PC')
 _PARTITION_DONE = 'CMD:READ-PARTITION command execute successed'
+# The tool's own log, written under the config's log_path (a fresh folder for each run) in a
+# SP_FT_V6_<command>_<time> subfolder. On Windows SPFlashToolV6.exe is a GUI program: in console mode
+# it writes nothing to a pipe, so this file is the only place its progress shows up.
+_TOOL_LOG = 'QT_FLASH_TOOL_V6.log'
 _CHUNK = 1024 * 1024
 
 
@@ -495,6 +499,42 @@ def _is_connected(line):
     return re.search(r'\bconnect\b', lower) is not None and 'success' in lower
 
 
+def _tells_progress(line):
+    """True for a line the run is followed by: the connection, readback progress or a finished partition."""
+    return _is_connected(line) or _PROGRESS.search(line) is not None or _PARTITION_DONE in line
+
+
+def _follow_tool_log(log_dir, proc, put, poll=0.2):
+    """Passes each line of the tool's own log to put, until the tool has exited and the log is read.
+
+    The exit is checked before each read, so the last read takes in everything the tool wrote.
+    """
+    path, pos, rest = None, 0, b''
+    while True:
+        exited = proc.poll() is not None
+        if path is None:
+            try:
+                path = next(Path(log_dir).rglob(_TOOL_LOG), None)
+            except OSError:
+                path = None
+        if path is not None:
+            try:
+                with open(path, 'rb') as log:
+                    log.seek(pos)
+                    chunk = log.read()
+            except OSError:
+                chunk = b''
+            pos += len(chunk)
+            *complete, rest = (rest + chunk).split(b'\n')
+            for raw in complete:
+                put(raw.decode('utf-8', 'replace').rstrip('\r'))
+        if exited:
+            if rest:
+                put(rest.decode('utf-8', 'replace').rstrip('\r'))
+            return
+        time.sleep(poll)
+
+
 def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_partition_done, should_cancel,
              on_started=None, on_connected=None, on_line=None, connect_timeout=180, total_timeout=600,
              popen=subprocess.Popen, allowed=FACTORY_PARTITIONS):
@@ -509,6 +549,10 @@ def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_
     that it has connected to the phone: from then on the phone must not be restarted.
     ``on_progress(percent)`` follows each readback line, ``on_partition_done(index)``
     each finished partition (0-based), and ``on_line(text)`` every output line.
+
+    The tool's output is read from its stdout and from its own log in ``log_dir``: on Windows the tool
+    writes only the log. The first of the two to report the connection or progress is followed from
+    then on, so a tool that writes both is never counted twice.
     """
     expected = _validate_config(config_path, out_dir, flash_xml, log_dir, allowed)
     kwargs = dict(cwd=str(Path(tool).parent), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -522,31 +566,49 @@ def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_
     except OSError as exc:
         raise DumpError(f'SP Flash Tool could not start: {exc}') from None
 
-    lines = queue.Queue()
+    lines = queue.Queue()   # (source, line); line None once that source has ended
 
     def read():
         try:
             for raw in proc.stdout:
-                lines.put(raw.rstrip('\r\n'))
+                lines.put(('stdout', raw.rstrip('\r\n')))
         except (OSError, ValueError):
             pass
         finally:
-            lines.put(None)
+            lines.put(('stdout', None))
 
-    reader = threading.Thread(target=read, name='spflash-output', daemon=True)
-    reader.start()
+    def follow():
+        try:
+            _follow_tool_log(log_dir, proc, lambda text: lines.put(('log', text)))
+        except Exception:  # noqa: BLE001 - the log is a second source; stdout still counts
+            pass
+        finally:
+            lines.put(('log', None))
+
+    readers = [threading.Thread(target=read, name='spflash-output', daemon=True),
+               threading.Thread(target=follow, name='spflash-log', daemon=True)]
+    for thread in readers:
+        thread.start()
     start = time.monotonic()
     tail, done, connected, finished = [], 0, False, False
+    source, ended = None, set()
     try:
         if on_started:
             on_started()
         while True:
             try:
-                line = lines.get(timeout=0.1)
+                origin, line = lines.get(timeout=0.1)
             except queue.Empty:
-                line = ''
+                origin, line = None, ''
             if line is None:
-                break
+                ended.add(origin)
+                if len(ended) == len(readers):
+                    break
+                line = ''
+            if line and source is not None and origin != source:
+                line = ''       # the same run as told by the other source
+            if line and source is None and _tells_progress(line):
+                source = origin
             if line:
                 tail = (tail + [line])[-15:]
                 if on_line:
@@ -587,7 +649,8 @@ def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_
     finally:
         if not finished and proc.poll() is None:
             _kill_tree(proc)
-        reader.join(timeout=5)
+        for thread in readers:
+            thread.join(timeout=5)
         if proc.stdout:
             proc.stdout.close()
     if code != 0:

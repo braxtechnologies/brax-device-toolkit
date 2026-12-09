@@ -333,8 +333,20 @@ class VerifyAndFindTests(unittest.TestCase):
 FAKE_TOOL = textwrap.dedent('''\
     import os, subprocess, sys, time
     mode = sys.argv[1]
+    log = None
+    if mode in ("logonly", "both"):
+        # As SP Flash Tool V6 does: its own log in a SP_FT_V6_<command>_<time> folder under log_path.
+        folder = os.path.join(sys.argv[2], "SP_FT_V6_Dump_12-09-2026-04-34-02")
+        os.makedirs(folder)
+        log = open(os.path.join(folder, "QT_FLASH_TOOL_V6.log"), "w", newline="")
     def say(line):
-        print(line, flush=True)
+        if log:
+            log.write("12/09/2026 04:34:28.498 SPFlashToolV6[9444][13000][D]: X::y(): " + line + "(X.cpp,1)\\r\\n")
+            log.flush()
+        if mode != "logonly":
+            print(line, flush=True)
+    if mode == "logonly":
+        print("QObject::connect: signal not found in QThread", flush=True)
     say("validating XML schema...")
     say("XML schema validation passed!")
     say("QObject::connect: signal not found in QThread")
@@ -534,6 +546,39 @@ class RunDumpTests(unittest.TestCase):
         self.assertNotIn('shell', kwargs)
         if os.name != 'nt':
             self.assertTrue(kwargs['start_new_session'])
+
+    def test_run_dump_follows_the_tool_log_when_stdout_is_silent(self):
+        # SPFlashToolV6.exe on Windows is a GUI program: its console mode writes only its own log.
+        logs = self.tmp / 'logs'
+        logs.mkdir()
+        connected = []
+        self.assertIsNone(self.run_dump('logonly', str(logs), connect_timeout=20, total_timeout=60,
+                                        on_connected=lambda: connected.append(True)))
+        self.assertEqual(self.done, list(range(7)))
+        self.assertEqual(len(self.progress), 21)
+        self.assertEqual(connected, [True])
+
+    def test_run_dump_counts_a_tool_that_writes_stdout_and_its_log_once(self):
+        logs = self.tmp / 'logs'
+        logs.mkdir()
+        self.assertIsNone(self.run_dump('both', str(logs), connect_timeout=20, total_timeout=60))
+        self.assertEqual(self.done, list(range(7)))
+        self.assertEqual(len(self.progress), 21)
+
+    def test_follow_tool_log_reads_to_the_end_once_the_tool_exits(self):
+        folder = self.tmp / 'logs' / 'SP_FT_V6_Dump_x'
+        folder.mkdir(parents=True)
+        (folder / 'QT_FLASH_TOOL_V6.log').write_bytes(b'one\r\ntwo\r\nlast without newline')
+
+        class Exited:
+            def poll(self):
+                return 0
+        got = []
+        spflash_dump._follow_tool_log(self.tmp / 'logs', Exited(), got.append, poll=0)
+        self.assertEqual(got, ['one', 'two', 'last without newline'])
+        got.clear()
+        spflash_dump._follow_tool_log(self.tmp / 'missing', Exited(), got.append, poll=0)
+        self.assertEqual(got, [])
 
     def test_run_dump_reports_connection_once(self):
         # on_connected runs once, on the caller's thread, at the first connect line, before any progress.
