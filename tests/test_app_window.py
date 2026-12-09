@@ -1,8 +1,10 @@
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 
+from brax_snwriter.app import window
 from brax_snwriter.app.bus import EventBus
 from brax_snwriter.app.jobs import JobRunner
 from brax_snwriter.app.window import closing_guard
@@ -44,6 +46,24 @@ class ClosingGuardTests(unittest.TestCase):
                 return
             threading.Event().wait(0.01)
         self.fail('job did not finish')
+
+
+class WindowIconTests(unittest.TestCase):
+    def test_the_windows_icon_is_shipped(self):
+        self.assertTrue(window.APP_ICON_WINDOWS.is_file())
+        self.assertEqual(window.APP_ICON_WINDOWS.read_bytes()[:4], b'\x00\x00\x01\x00')   # an .ico file
+
+    def test_a_window_without_a_native_handle_keeps_its_icon(self):
+        class NoNative:
+            @property
+            def native(self):
+                raise RuntimeError('no native window')
+        self.assertFalse(window.window_icon_setter(NoNative())())
+        self.assertFalse(window.window_icon_setter(NoNative(), Path('missing.ico'))())
+
+    @unittest.skipUnless(sys.platform == 'win32', 'the taskbar identity is a Windows matter')
+    def test_the_process_gets_its_own_taskbar_identity(self):
+        self.assertTrue(window.claim_taskbar_identity())
 
 
 if __name__ == '__main__':

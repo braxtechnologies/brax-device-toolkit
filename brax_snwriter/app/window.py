@@ -11,6 +11,8 @@ from brax_snwriter.app.bus import EventBus, activity_event
 
 INDEX = Path(__file__).resolve().parent / 'web' / 'index.html'
 APP_ICON = Path(__file__).resolve().parents[1] / 'assets' / 'app-icon.png'
+APP_ICON_WINDOWS = APP_ICON.with_suffix('.ico')
+APP_ID = 'BraxTechnologies.DeviceToolkit'
 
 
 def closing_guard(jobs, bus):
@@ -48,6 +50,53 @@ def use_system_certificates():
     return True
 
 
+def claim_taskbar_identity():
+    """On Windows, give the process its own taskbar identity.
+
+    Started from source the process is python.exe, so without this the taskbar groups the window with
+    Python and shows Python's icon whatever icon the window has.
+    """
+    if sys.platform != 'win32':
+        return False
+    import ctypes
+    try:
+        return ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID) == 0
+    except (AttributeError, OSError):
+        return False
+
+
+def window_icon_setter(window, icon=APP_ICON_WINDOWS):
+    """A window 'shown' handler for Windows: puts the app icon on the title bar and the taskbar.
+
+    pywebview takes the window icon from the running executable there: right for the packaged app,
+    but Python's own icon when the app is started from source.
+    """
+    def on_shown():
+        if sys.platform != 'win32' or not Path(icon).is_file():
+            return False
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.LoadImageW.argtypes = (wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int,
+                                      ctypes.c_int, wintypes.UINT)
+        user32.SendMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        try:
+            hwnd = window.native.Handle.ToInt64()
+        except Exception:   # no native window (another GUI backend): the icon stays as it is
+            return False
+        done = False
+        # IMAGE_ICON = 1, LR_LOADFROMFILE = 0x10, WM_SETICON = 0x80; ICON_SMALL = 0 (title bar), ICON_BIG = 1 (taskbar)
+        for which, metric in ((0, 49), (1, 11)):   # SM_CXSMICON, SM_CXICON
+            size = user32.GetSystemMetrics(metric)
+            handle = user32.LoadImageW(None, str(icon), 1, size, size, 0x10)
+            if handle:
+                user32.SendMessageW(hwnd, 0x80, which, handle)   # the icon lives as long as the window
+                done = True
+        return done
+    return on_shown
+
+
 def main(argv):
     use_system_certificates()
     parser = argparse.ArgumentParser(prog='brax-device-toolkit')
@@ -60,6 +109,7 @@ def main(argv):
     if sys.platform.startswith('linux'):
         os.environ.setdefault('QT_API', 'pyside6')   # QtPy: the LGPL binding this app installs and bundles
     import webview
+    claim_taskbar_identity()
     bus = EventBus()
     services = mock.build_services(bus, root) if args.mock else services_factory.build_real(bus, root)
     # After an update: the new package is already started; close this window from another thread.
@@ -77,10 +127,11 @@ def main(argv):
         if services.update and hasattr(services.update, 'start'):
             services.update.start()     # looks for a newer toolkit in the background
 
+    window.events.shown += window_icon_setter(window)
     window.events.closing += closing_guard(services.jobs, bus)
     window.events.closed += lambda: services.monitor and hasattr(services.monitor, 'stop') \
         and services.monitor.stop()
-    # The window icon is taken from the file on Linux (Qt); on Windows it is the icon of the executable.
+    # The window icon is taken from the file on Linux (Qt); on Windows window_icon_setter puts it on.
     webview.start(on_loaded, debug=args.debug, gui='qt' if sys.platform.startswith('linux') else None,
                   icon=str(APP_ICON) if APP_ICON.is_file() else None)
     return 0
