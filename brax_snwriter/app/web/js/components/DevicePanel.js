@@ -33,6 +33,13 @@ export function panelState(device) {
   return device.supported === false ? 'unsupported' : 'connected';
 }
 
+// The phone icon shows the OS screen of a running iodéOS or Ubuntu Touch phone (styles/chrome.css).
+const OS_SCREENS = ['iodeos', 'ubuntu-touch'];
+export function phoneClass(device, extra = '') {
+  const os = device.mode === 'normal' && OS_SCREENS.includes(device.os_family) ? `os-${device.os_family}` : '';
+  return ['phone', extra, os].filter(Boolean).join(' ');
+}
+
 const chevron = html`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px"><path d="M6 9l6 6 6-6"/></svg>`;
 
 function NoDevice() {
@@ -81,7 +88,7 @@ function DeviceMenu({ devices, selected, onSelect }) {
         return html`
           <button type="button" role="menuitem" class=${`choice ${active ? 'on' : ''}`} style="padding: 10px 12px"
             onClick=${() => onSelect(d.serial)}>
-            <div class=${`phone mini ${d.mode === 'normal' ? '' : 'offp'}`}></div>
+            <div class=${phoneClass(d, d.mode === 'normal' ? 'mini' : 'mini offp')}></div>
             <span class="col tight grow">
               <span class="h3">${d.model || 'Unidentified device'}${d.os_label ? ` · ${d.os_label}` : ''}</span>
               <span class="xs">${d.serial ? html`<span class="v">${d.serial}</span> · ` : null}${modeInfo(d).label}</span>
@@ -93,8 +100,11 @@ function DeviceMenu({ devices, selected, onSelect }) {
     </div>`;
 }
 
-function Connected({ device, devices, onSelectDevice }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+const LOCK = 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3';
+
+function Connected({ device, devices, onSelectDevice, lock }) {
+  const [open, setMenuOpen] = useState(false);
+  const menuOpen = open && !lock;   // a task or a flow holds this phone: the list of phones stays closed
   const mode = modeInfo(device);
   const [blName, blHint] = BOOTLOADER[device.bootloader] || BOOTLOADER.unknown;
   const unsupported = device.supported === false;
@@ -106,13 +116,18 @@ function Connected({ device, devices, onSelectDevice }) {
 
   return html`
     <div class="tb-c">
-      <div class="phone"></div>
+      <div class=${phoneClass(device)}></div>
       <div class="col tight grow">
         <div class="tb-big">${device.model || 'Unidentified device'}</div>
         ${device.serial ? html`<div class="sm">Serial <span class="v">${device.serial}</span></div>` : null}
-        ${devices.length > 1 ? html`
+        ${devices.length > 1 && !lock ? html`
           <button type="button" class="tb-x devs" aria-expanded=${menuOpen ? 'true' : 'false'}
             onClick=${() => setMenuOpen(!menuOpen)}>${devices.length} devices connected ${chevron}</button>` : null}
+        ${devices.length > 1 && lock ? html`
+          <span class="tb-x devs off" title=${lock} style="cursor: default">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px"><path d=${LOCK}/></svg>
+            Locked to this phone · ${devices.length} connected</span>
+          <span class="xs t4">${lock}</span>` : null}
       </div>
     </div>
     <div class="tb-c">
@@ -146,7 +161,7 @@ function Connected({ device, devices, onSelectDevice }) {
     ${menuOpen ? html`<${DeviceMenu} devices=${devices} selected=${device.serial} onSelect=${select} />` : null}`;
 }
 
-export function DevicePanel({ device, devices = [], onSelectDevice }) {
+export function DevicePanel({ device, devices = [], onSelectDevice, lock = null }) {
   const kind = panelState(device);
   return html`
     <div class="tb-d" aria-label="Device">
@@ -154,6 +169,6 @@ export function DevicePanel({ device, devices = [], onSelectDevice }) {
       ${kind === 'chip' ? html`<${ChipOnly} device=${device} />` : null}
       ${kind === 'unauthorized' ? html`<${Unauthorized} device=${device} />` : null}
       ${kind === 'connected' || kind === 'unsupported'
-        ? html`<${Connected} device=${device} devices=${devices} onSelectDevice=${onSelectDevice} />` : null}
+        ? html`<${Connected} device=${device} devices=${devices} onSelectDevice=${onSelectDevice} lock=${lock} />` : null}
     </div>`;
 }

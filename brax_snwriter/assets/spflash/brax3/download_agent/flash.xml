@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<flash-mode>
+    <project>k6835v1_64</project>
+    <dagent>DA_BR.bin</dagent>
+    <scatter>../MT6835_Android_scatter.xml</scatter>
+    <build_version>alps-mp-t0.mp1.rc-V11.291.t0mp1rc.k6985v1.64_P27</build_version>
+    <build_time>2026-04-27 14:56:37</build_time>
+    <version>1.0</version>
+    <contact>Fengping.Yu</contact>
+</flash-mode>

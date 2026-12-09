@@ -1,4 +1,5 @@
 """Methods the web UI can call. Every public method is exposed to JavaScript."""
+import json
 import os
 import platform
 import subprocess
@@ -13,7 +14,7 @@ from brax_snwriter.app.services.selection import selected_device
 
 THEMES = ('light', 'dark')
 # Settings the UI may change through update_settings, with the type each must have.
-EDITABLE_SETTINGS = {'first_run_done': bool, 'adb': str, 'spflash': str}
+EDITABLE_SETTINGS = {'first_run_done': bool, 'adb': str, 'spflash': str, 'auto_update': bool}
 PACKAGE_FILE_TYPES = ('SP Flash package (*.zip)', 'All files (*.*)')
 
 
@@ -35,7 +36,13 @@ class Services:
     jobs: Optional[Any] = None
     identity: Optional[Any] = None
     records: Optional[Any] = None
-    dump: Optional[Any] = None  # factory partitions backup (services/dump.py)
+    dump: Optional[Any] = None  # factory partitions and device image backup (services/dump.py)
+    data: Optional[Any] = None  # My data backup (services/userdata.py)
+    full: Optional[Any] = None  # full backup of an Ubuntu Touch phone (services/fulldata.py)
+    install: Optional[Any] = None  # Install OS (services/install.py)
+    pcsetup: Optional[Any] = None  # Setup checklist and fixes (services/pcsetup.py)
+    support: Optional[Any] = None  # support bundle of the phone's logs (services/support.py)
+    update: Optional[Any] = None  # toolkit updates (services/update.py)
     # kind -> (fn(JobContext, params) -> dict, mutating)
     registry: Dict[str, Tuple[Callable, bool]] = field(default_factory=dict)
     simulated: bool = False  # mock services (--mock): no phone connection
@@ -59,12 +66,14 @@ def _webview_pick_package():
 
 
 class Api:
-    def __init__(self, services, bus, data_root, pick_file=None):
+    def __init__(self, services, bus, data_root, pick_file=None, restart=None):
         self._services = services
         self._bus = bus
         self._root = Path(data_root)
         # Opens the package dialog; replaced in tests. None: the pywebview dialog (not in --mock).
         self._pick_file = pick_file
+        # restart(): closes this window after the updated toolkit was started; set by window.py.
+        self._restart = restart
         self._spflash_tool = None  # (found path or None,) once looked up; cleared when spflash changes
 
     def get_state(self):
@@ -73,10 +82,12 @@ class Api:
         device = selected_device(monitor)
         values = settings.load(self._root)
         dump = self._services.dump
+        self._settle_install_recovery(devices)
         return {
             'app': {'version': __version__, 'platform': platform.system() or sys.platform,
                     'theme': values['theme'], 'first_run_done': values['first_run_done'],
                     'adb': values['adb'], 'spflash': values['spflash'], 'data_dir': str(self._root),
+                    'auto_update': bool(values['auto_update']),
                     'simulated': bool(self._services.simulated)},
             'device': device,
             'devices': devices,
@@ -88,6 +99,34 @@ class Api:
             # An identity write not verified yet, possibly left by an earlier run of the app.
             'pending_verify': self._services.identity.pending_verify() if self._services.identity else None,
         }
+
+    def _settle_install_recovery(self, devices):
+        """Clears the lock of an unfinished install once its phone is seen started normally.
+
+        The lock says the toolkit cannot tell what is on the phone. A phone that starts and reports a
+        supported OS over USB answers that for an install, so nobody has to confirm it by hand. Locks of
+        identity writes are never cleared here: a phone starts fine with a wrong IMEI.
+        """
+        jobs = self._services.jobs
+        lock = jobs.recovery() if jobs else None
+        if not lock or lock.get('kind') != 'install.run' or not lock.get('record_dir'):
+            return
+        try:
+            record = Path(lock['record_dir']).resolve()
+            if record.parent != (self._root / 'installs').resolve():
+                return
+            serial = json.loads((record / 'plan.json').read_text(encoding='utf-8')).get('serial')
+        except (OSError, ValueError, AttributeError):
+            return
+        phone = next((d for d in devices if serial and d.get('serial') == serial and d.get('mode') == 'normal'
+                      and d.get('supported') is True), None)
+        if phone is None:
+            return
+        try:
+            jobs.clear_recovery(f'the phone {serial} of the unfinished install started normally and reports '
+                                f'{phone.get("os_label") or "a supported OS"} (cleared automatically)')
+        except Exception:  # noqa: BLE001 - a job is running; the next state call tries again
+            pass
 
     def _spflash(self, dump):
         """The SP Flash Tool launcher, looked up once (the lookup scans folders) until spflash changes."""
@@ -105,7 +144,7 @@ class Api:
         settings.save(self._root, values)
 
     def update_settings(self, changes):
-        """Saves first_run_done, adb and/or spflash (the theme has set_theme); anything else is refused."""
+        """Saves first_run_done, adb, spflash and/or auto_update (the theme has set_theme); anything else is refused."""
         if not isinstance(changes, dict):
             raise ApiError('invalid_setting', 'Settings must be given as name and value pairs')
         for name, value in changes.items():
@@ -119,6 +158,12 @@ class Api:
             self._spflash_tool = None
 
     def select_device(self, serial):
+        # A running task belongs to the phone it started on: the active phone cannot change under it.
+        jobs = self._services.jobs
+        job = jobs.current() if jobs else None
+        if job and job['state'] == 'running':
+            raise ApiError('busy', 'The phone cannot be changed while a task is running. Wait until it has '
+                                   'finished or failed.')
         _need(self._services.monitor, 'Device monitor').select(serial)
 
     def start_job(self, kind, params):
@@ -208,8 +253,163 @@ class Api:
         """Whether the factory partitions backup can run on the selected phone, and why not."""
         return _need(self._services.dump, 'Factory partitions backup').support(self._selected())
 
-    def dump_inspect_package(self, path):
-        """Name, checksum state and factory partition sizes of an SP Flash package (.zip or folder)."""
+    def data_support(self):
+        """Whether the My data backup can run on the selected phone, why not, and what it copies."""
+        return _need(self._services.data, 'My data backup').support(self._selected())
+
+    def full_support(self):
+        """Whether the full backup (Ubuntu Touch) can run on the selected phone, and why not."""
+        return _need(self._services.full, 'Full backup').support(self._selected())
+
+    def full_restore_plan(self, record_id):
+        """What restoring a full backup onto the selected phone would do (no phone write)."""
+        try:
+            return _need(self._services.full, 'Full backup').restore_plan(self._selected(), record_id)
+        except ValueError as exc:
+            raise ApiError('restore_refused', str(exc)) from exc
+
+    def data_restore_plan(self, record_id):
+        """What restoring a My data backup onto the selected phone would do (no phone write)."""
+        try:
+            return _need(self._services.data, 'My data backup').restore_plan(self._selected(), record_id)
+        except ValueError as exc:
+            raise ApiError('restore_refused', str(exc)) from exc
+
+    def restore_points(self):
+        """The selected phone's backups grouped by the OS they were made on, with the official package of each."""
+        from brax_snwriter.app.services import rollback
+        records = _need(self._services.records, 'Records').list()
+        packages, note = [], None
+        if self._services.install is not None:
+            try:
+                packages = self._services.install.catalog()
+            except ValueError as exc:
+                note = str(exc)
+        return {**rollback.points(records, self._selected(), packages), 'catalog_error': note}
+
+    def install_catalog(self, refresh=False):
+        """The iodéOS and Ubuntu Touch packages of the Brax downloads page; path is set once downloaded."""
+        try:
+            return _need(self._services.install, 'Install OS').catalog(bool(refresh))
+        except ValueError as exc:
+            raise ApiError('catalog_unavailable', str(exc)) from exc
+
+    def install_review(self, path, wipe=None, rescue=None, backup=None):
+        """Checks, backup gate, data rule and partition list for a prepared package and the selected phone.
+
+        rescue: the serial Rescue read a phone that does not start under; the review is then for that phone.
+        backup: the id of a device image backup to restore with this package (its system images replace the
+        package's; the factory partitions are never written).
+        """
+        monitor = self._services.monitor
+        try:
+            return _need(self._services.install, 'Install OS').review(
+                self._selected(), list(monitor.devices()) if monitor else [], path, wipe, rescue=rescue,
+                backup=backup)
+        except ValueError as exc:
+            raise ApiError('install_refused', str(exc)) from exc
+
+    def identity_restore_review(self, backup):
+        """Checks and partition list of an identity restore from the factory partitions backup ``backup``
+        to the selected phone (job restore.identity {backup, typed})."""
+        monitor = self._services.monitor
+        try:
+            return _need(self._services.install, 'Install OS').identity_review(
+                self._selected(), list(monitor.devices()) if monitor else [], backup)
+        except ValueError as exc:
+            raise ApiError('identity_refused', str(exc)) from exc
+
+    def rescue_state(self):
+        """What Rescue shows before it touches a phone: whether this PC is set up, and the connected phones."""
+        rows = []
+        if self._services.pcsetup is not None:
+            try:
+                rows = self._services.pcsetup.check().get('rows') or []
+            except (OSError, ValueError):
+                rows = []
+        monitor = self._services.monitor
+        ok = sum(1 for row in rows if row.get('status') in ('ok', 'optional'))
+        return {'setup': {'ok': ok, 'total': len(rows), 'ready': bool(rows) and ok == len(rows)},
+                'devices': list(monitor.devices()) if monitor else []}
+
+    def update_state(self):
+        """Toolkit updates: status, current and latest version, whether this copy can replace itself."""
+        return _need(self._services.update, 'Updates').state()
+
+    def update_check(self):
+        """Looks for a newer toolkit now, in the background; 'update' events report what it finds."""
+        update = _need(self._services.update, 'Updates')
+        update.check_async()
+        return update.state()
+
+    def update_restart(self):
+        """Starts the installed new version and closes this window. Refused while a job runs."""
+        update = _need(self._services.update, 'Updates')
+        if self._restart is None:
+            raise ApiError('not_available', 'This copy cannot restart itself. Close it and start it again.')
+        from brax_snwriter.app.services.update import UpdateError  # imported here: the module imports this one
+        try:
+            update.restart(self._restart)
+        except UpdateError as exc:
+            raise ApiError('update_refused', str(exc)) from None
+
+    def pcsetup_check(self):
+        """The Setup checklist: every requirement of this PC with its status."""
+        pcsetup = _need(self._services.pcsetup, 'Setup')
+        self._spflash_tool = None  # a fix may have installed the tool
+        return pcsetup.check()
+
+    def support_plan(self):
+        """What a support bundle would hold for the selected phone (or without one), and what is left out."""
+        return _need(self._services.support, 'Support bundle').plan(self._selected())
+
+    def support_pending(self):
+        """The collected bundle waiting for review (items, sizes), or None."""
+        return _need(self._services.support, 'Support bundle').pending()
+
+    def support_save(self, include, mask=True):
+        """Saves the reviewed bundle as a zip with the chosen item ids; identifiers masked unless mask is False."""
+        from brax_snwriter.app.bus import activity_event
+        support = _need(self._services.support, 'Support bundle')
+        self._idle()
+        try:
+            saved = support.save(include, mask is not False)
+        except ValueError as exc:
+            raise ApiError('bundle_refused', str(exc)) from exc
+        self._bus.emit(activity_event(
+            f'Support bundle saved: {saved["items"]} of {saved["of"]} items in {saved["path"]}'
+            + (', identifiers masked' if saved['masked'] else '') + '. Nothing was uploaded.', 'ok'))
+        return saved
+
+    def support_discard(self):
+        """Deletes the collected bundle waiting for review; nothing is saved."""
+        support = _need(self._services.support, 'Support bundle')
+        self._idle()
+        support.discard()
+
+    def open_support(self, os_family=None):
+        """Opens the Brax community page for reports in the PC's browser. Nothing is sent by the toolkit.
+
+        os_family: 'iodeos' or 'ubuntu-touch' (of a saved bundle); without it, of the selected phone.
+        The address is always one of the toolkit's own, never one given by the page.
+        """
+        import webbrowser
+        from brax_snwriter.app.services.support import support_url
+        if os_family is None:
+            os_family = (self._selected() or {}).get('os_family')
+        webbrowser.open(support_url(os_family if isinstance(os_family, str) else None))
+
+    def _idle(self):
+        jobs = self._services.jobs
+        job = jobs.current() if jobs else None
+        if job and job['state'] == 'running':
+            raise ApiError('busy', 'Wait until the running operation has finished')
+
+    def dump_inspect_package(self, path=None):
+        """Name, checksum state and factory partition sizes of an SP Flash package (.zip or folder).
+
+        Without a path: of the package files built into the app.
+        """
         dump = _need(self._services.dump, 'Factory partitions backup')
         try:
             return dump.inspect_package(path)

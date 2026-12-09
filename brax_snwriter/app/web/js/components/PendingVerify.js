@@ -27,7 +27,7 @@ export function PendingVerify({ pending, busy = false, showLink = true, onForgot
   return html`
     <${Note} tone="warn" title="An identity write is not verified yet." extra=${html`
       <div class="row wrap" style="gap: 6px">
-        ${showLink && !pending.unreadable ? html`<${RouteLink} to="identity" className="btn s">Open Identity<//>` : null}
+        ${showLink && !pending.unreadable ? html`<${RouteLink} to="identity" className="btn s">Open Write Identity<//>` : null}
         <button type="button" class=${`btn ghost s ${busy ? 'off' : ''}`} disabled=${busy}
           onClick=${() => setConfirming(true)}>Forget without verifying</button>
       </div>`}>

@@ -34,6 +34,13 @@ export function RestartHint({ job, mode = 'service' }) {
       <${Note} tone="warn" title="Unlock the phone's screen and it restarts by itself, or hold Power to restart it now.">
         Leave the cable in; the toolkit catches the phone either way.${waiting(job)}<//>`;
   }
+  if (mode === 'rescue') {
+    return html`
+      <${Note} tone="warn" title="Restart the phone now.">
+        Hold Power for 10–15 seconds until the phone restarts, and leave the cable in. If the screen stays dark and
+        nothing happens, unplug the cable, wait a few seconds and plug it in again. The toolkit catches the phone
+        in download mode while it starts.${waiting(job)}<//>`;
+  }
   if (mode === 'download') {
     return html`
       <${Note} tone="warn" title="Restart the phone yourself now.">

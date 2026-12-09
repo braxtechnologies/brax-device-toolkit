@@ -1,6 +1,5 @@
 pyserial==3.5
 pywebview==5.4
-PyQt6==6.8.*; sys_platform == "linux"
-PyQt6-WebEngine==6.8.*; sys_platform == "linux"
+PySide6==6.8.*; sys_platform == "linux"
 qtpy==2.4.3; sys_platform == "linux"
 pythonnet==3.2.1; sys_platform == "win32"

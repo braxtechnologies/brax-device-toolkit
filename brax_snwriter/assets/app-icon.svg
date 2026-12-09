@@ -1,0 +1,6 @@
+<svg width="256" height="256" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+<!-- Brax Device Toolkit app icon: the "b" of the Brax wordmark (brax-logo.svg) on brand ink, with the brand-orange live dot. -->
+<rect width="256" height="256" rx="56" fill="#171717"/>
+<path transform="translate(62 58) scale(1.8)" fill="#FFFFFF" fill-rule="evenodd" d="M17.917 0H0V78H17.917V69.0857L26.8756 78H47.0323L55.9908 69.0857V31.2L47.0323 22.2857H26.8756L17.917 31.2V0ZM38.0737 40.1143V60.1714H17.917V40.1143H38.0737Z"/>
+<circle cx="190" cy="182" r="16" fill="#E65035"/>
+</svg>

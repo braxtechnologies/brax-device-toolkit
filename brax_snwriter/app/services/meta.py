@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from brax_snwriter import platform_support, profiles
 from brax_snwriter.app.jobs import JobCancelled, NothingWritten
 from brax_snwriter.app.services import restart
-from brax_snwriter.device_connection import boot_meta, boot_meta_from_preloader, return_normal
+from brax_snwriter.device_connection import WaitCancelled, boot_meta, boot_meta_from_preloader, return_normal
 from brax_snwriter.discovery import check_connection
 from brax_snwriter.platform_support import usb_device_location
 
@@ -98,7 +98,10 @@ def nothing_written_on_error():
     """Reports any failure inside the block as NothingWritten. The block must not write records."""
     try:
         yield
-    except (NothingWritten, JobCancelled):
+    except NothingWritten:
+        raise
+    except JobCancelled as exc:
+        exc.nothing_written = True    # the runner then leaves no recovery lock behind
         raise
     except Exception as exc:  # noqa: BLE001 - every failure before a write is reported the same way
         raise nothing_written(exc) from exc
@@ -121,7 +124,7 @@ def enter_meta(ctx, device, profile, adb, operation='imei', *, restarter=None):
     report = _reporter(ctx)
     if profile.adb:
         if not adb:
-            raise ValueError('ADB was not found. Set it up on the PC Setup screen first.')
+            raise ValueError('ADB was not found. Set it up on the Setup screen first.')
         checked = check_connection(adb, serial, operation)
         result = boot_meta(adb, serial, checked['usb_location'], report=report)
     else:
@@ -140,7 +143,9 @@ def enter_meta(ctx, device, profile, adb, operation='imei', *, restarter=None):
             ctx.awaiting_restart(True, deadline=time.time() + META_WINDOW)
             try:
                 result = boot_meta_from_preloader(serial, location, timeout=META_WINDOW, report=report,
-                                                  profile=profile)
+                                                  profile=profile, cancelled=lambda: ctx.cancelled)
+            except WaitCancelled:
+                raise JobCancelled() from None     # Cancel while waiting: nothing was sent to the phone
             finally:
                 ctx.awaiting_restart(False)
     return {'port': result['port'], 'usb_location': usb_device_location(result['usb_location'])}
@@ -205,7 +210,10 @@ def _boot_with_auto_restart(ctx, device, profile, adb, location, report, restart
         report(event)
 
     try:
-        return boot_meta_from_preloader(serial, location, timeout=META_WINDOW, report=watched, profile=profile)
+        return boot_meta_from_preloader(serial, location, timeout=META_WINDOW, report=watched, profile=profile,
+                                        cancelled=lambda: ctx.cancelled)
+    except WaitCancelled:
+        raise JobCancelled() from None         # Cancel while waiting: nothing was sent to the phone
     finally:
         stop.set()
         for thread in helpers:

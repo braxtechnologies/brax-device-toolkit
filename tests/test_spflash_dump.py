@@ -1,6 +1,7 @@
 import hashlib
 import re
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -195,6 +196,47 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=evil):
                 spflash_dump.inspect_package(str(zpath), str(self.cache))
         self.assertFalse((self.tmp / 'evil').exists())
+
+    def test_user_data_is_never_readable(self):
+        flash_xml = spflash_dump.BUILTIN_DIR / 'download_agent' / 'flash.xml'
+        out, logs = self.tmp / 'out', self.tmp / 'logs'
+        out.mkdir()
+        logs.mkdir()
+        with self.assertRaisesRegex(ValueError, 'cannot be read: userdata'):
+            spflash_dump.build_config(flash_xml, str(out), str(logs), ['boot_a', 'userdata'], system_os='LINUX',
+                                      allowed=('boot_a', 'userdata'))
+        config = spflash_dump.build_config(flash_xml, str(out), str(logs), ['boot_a'], system_os='LINUX',
+                                           allowed=('boot_a',))
+        path = self.tmp / 'config.xml'
+        path.write_text(config)
+        self.assertEqual(spflash_dump._validate_config(path, out, flash_xml, logs, ('boot_a',)), 1)
+        with self.assertRaisesRegex(DumpError, 'not on the allow-list'):
+            spflash_dump._validate_config(path, out, flash_xml, logs)  # the factory allow-list
+        path.write_text(config.replace('boot_a', 'userdata'))
+        with self.assertRaisesRegex(DumpError, 'not on the allow-list'):
+            spflash_dump._validate_config(path, out, flash_xml, logs, ('boot_a', 'userdata'))
+
+    def test_builtin_package_matches_its_checksums(self):
+        info = spflash_dump.builtin_package()
+        self.assertEqual((info['verified'], info['os_hint'], info['package_name']),
+                         (True, None, spflash_dump.BUILTIN_NAME))
+        self.assertEqual({name: info['partitions'][name] for name in spflash_dump.FACTORY_PARTITIONS},
+                         {'proinfo': 0x300000, 'nvcfg': 0x2000000, 'nvdata': 0x4000000, 'nvram': 0x4000000,
+                          'protect1': 0x800000, 'protect2': 0x800000, 'persist': 0x32f8000})
+        flash_xml = Path(info['flash_xml'])
+        self.assertEqual(flash_xml, spflash_dump.BUILTIN_DIR / 'download_agent' / 'flash.xml')
+        self.assertEqual(Path(info['scatter']), spflash_dump.BUILTIN_DIR / 'MT6835_Android_scatter.xml')
+        self.assertTrue((flash_xml.parent / 'DA_BR.bin').is_file())
+
+    def test_builtin_package_refuses_missing_or_damaged_files(self):
+        copy = self.tmp / 'builtin'
+        shutil.copytree(spflash_dump.BUILTIN_DIR, copy)
+        (copy / 'MT6835_Android_scatter.xml').write_text('<scatter/>')
+        with self.assertRaisesRegex(ValueError, r'damaged \(MT6835_Android_scatter.xml\)'):
+            spflash_dump.builtin_package(copy)
+        (copy / 'download_agent' / 'DA_BR.bin').unlink()
+        with self.assertRaisesRegex(ValueError, r'missing \(download_agent/DA_BR.bin\)'):
+            spflash_dump.builtin_package(copy)
 
     def test_inspect_package_folder(self):
         zpath = self.tmp / 'pkg.zip'

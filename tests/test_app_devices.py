@@ -244,6 +244,22 @@ class DedupeAndApiTests(unittest.TestCase):
         (snap,) = mon.snapshot()
         self.assertEqual((snap.os_family, snap.supported, snap.battery), ('ubuntu-touch', True, None))
 
+    def test_ut_battery_comes_from_the_kernel_gauge(self):
+        # Ubuntu Touch has no dumpsys; the level is read from the power supply class.
+        serial = UT['props']['ro.serialno']
+        base = fake_runner(UT['adb_devices'], {serial: UT['props']})
+
+        def run(args, **kwargs):
+            if args[-2:] == ['dumpsys', 'battery']:
+                return subprocess.CompletedProcess(args, 127, 'bash: line 1: dumpsys: command not found\n', '')
+            if args[-2:] == ['cat', '/sys/class/power_supply/battery/capacity']:
+                return subprocess.CompletedProcess(args, 0, '87\n', '')
+            return base(args, **kwargs)
+
+        mon, _ = monitor(run)
+        (snap,) = mon.snapshot()
+        self.assertEqual((snap.os_family, snap.battery), ('ubuntu-touch', 87))
+
     def test_api_state_and_select_with_real_monitor(self):
         from brax_snwriter.app.api import Api, Services
         listing = 'List of devices attached\nAAA\tdevice\nBBB\tdevice\n'

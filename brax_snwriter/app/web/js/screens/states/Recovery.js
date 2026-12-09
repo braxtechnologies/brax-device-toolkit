@@ -12,6 +12,7 @@ const KINDS = {
   'identity.write': 'Identity write',
   'identity.verify': 'Identity restart & verify',
   'records.restore': 'Identity restore',
+  'install.run': 'Install OS',
 };
 
 export function operationName(recovery) {
@@ -62,7 +63,7 @@ export function Recovery() {
           <span class="k">Operation</span><span class="t1">${operationName(recovery)}</span>
           <span class="k">Started</span><span class="t1">${when(recovery.started)}</span>
           <span class="k">Record</span><span>${recovery.record_dir
-            ? html`<span class="v" style="white-space: normal">${recovery.record_dir}</span>` : 'No record folder for this operation'}</span>
+            ? html`<span class="v" style="white-space: normal; overflow-wrap: anywhere">${recovery.record_dir}</span>` : 'No record folder for this operation'}</span>
         </dl>
         <span class="sp"></span>
         <div class="row"><button type="button" class="btn ghost s" onClick=${open}>${recovery.record_dir ? 'Open folder' : 'Open data folder'}</button></div>

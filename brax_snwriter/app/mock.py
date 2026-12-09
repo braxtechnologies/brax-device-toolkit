@@ -13,6 +13,7 @@ import hashlib
 import os
 import time
 from dataclasses import asdict
+from pathlib import Path
 from datetime import datetime, timezone
 
 from brax_snwriter import profiles, spflash_dump
@@ -21,6 +22,14 @@ from brax_snwriter.app.bus import activity_event
 from brax_snwriter.app.devices import DeviceSnapshot
 from brax_snwriter.app.jobs import JobBusy, JobCancelled, JobRunner
 from brax_snwriter.app.services import dump as dump_jobs
+from brax_snwriter.app.services import install as install_jobs
+from brax_snwriter.app.services import pcsetup as pcsetup_jobs
+from brax_snwriter.app.services import update as update_jobs
+from brax_snwriter.app.services import support as support_jobs
+from brax_snwriter.app.services import fulldata as full_jobs
+from brax_snwriter.app.services import userdata as data_jobs
+from brax_snwriter.app.services.support import SupportService
+from brax_snwriter.app.services.userdata import DataService
 from brax_snwriter.app.services import identity as identity_jobs
 from brax_snwriter.app.services.dump import (CHECK_MATCHED, CHECK_SINGLE, CONNECT_TIMEOUT, DUMP_STEPS,
                                              ONLY_THIS_PHONE, DumpService)
@@ -170,7 +179,7 @@ class MockRecords:
     """In-memory identity backups; plans use the real rules."""
 
     def __init__(self):
-        self._dumps = []  # rows of simulated factory partitions backups
+        self._dumps = []  # rows of simulated factory partitions, device image and My data backups
         self._records = {
             '20261130T180200Z-mock00000001': ('2026-11-30T18:02:00+00:00',
                                               _snapshot('BX3TEST000000002', '490154203237518', '356938035643809')),
@@ -186,18 +195,28 @@ class MockRecords:
         rows = [{'id': rid, 'kind': 'identity', 'serial': snap['serial'], 'created': created, 'verified': True,
                  'path': f'~/BraxDeviceToolkit/snapshots/{rid}', 'values': snapshot_summary(snap)}
                 for rid, (created, snap) in self._records.items()]
-        return sorted(rows + [dict(r) for r in self._dumps], key=lambda r: r['created'], reverse=True)
+        rows += [dict(r) for r in self._dumps]
+        for row in rows:    # simulated phones: serial …1 runs iodéOS, the others Ubuntu Touch
+            family = 'iodeos' if str(row['serial']).endswith('1') else 'ubuntu-touch'
+            row.setdefault('os', family)
+            row.setdefault('os_label', {'iodeos': 'iodéOS 7.10', 'ubuntu-touch': 'Ubuntu Touch'}[family])
+        return sorted(rows, key=lambda r: r['created'], reverse=True)
 
     def latest_identity(self, serial):
         return next((r for r in self.list() if r['kind'] == 'identity' and r['serial'] == serial), None)
 
-    def add_dump(self, serial, macs):
+    def add_record(self, kind, folder, serial, values):
+        """Adds a simulated dump, image or data backup row; its record id."""
         now = datetime.now(timezone.utc).replace(microsecond=0)
-        rid = now.strftime('%Y%m%dT%H%M%SZ') + '-mockdump' + now.strftime('%S%f')[:4]
-        self._dumps.append({'id': rid, 'kind': 'dump', 'serial': serial, 'created': now.isoformat(),
-                            'verified': True, 'path': f'~/BraxDeviceToolkit/dumps/{rid}',
-                            'values': {'Wi-Fi MAC': macs['wifi_mac'], 'Bluetooth MAC': macs['bt_mac'],
-                                       'Partitions': str(len(MOCK_PARTITION_SIZES))}})
+        rid = now.strftime('%Y%m%dT%H%M%SZ') + f'-mock{kind}' + datetime.now(timezone.utc).strftime('%S%f')[:4]
+        self._dumps.append({'id': rid, 'kind': kind, 'serial': serial, 'created': now.isoformat(),
+                            'verified': True, 'path': f'~/BraxDeviceToolkit/{folder}/{rid}', 'values': values})
+        return rid
+
+    def add_dump(self, serial, macs):
+        rid = self.add_record('dump', 'dumps', serial, {
+            'Wi-Fi MAC': macs['wifi_mac'], 'Bluetooth MAC': macs['bt_mac'],
+            'Partitions': str(len(MOCK_PARTITION_SIZES))})
         return rid
 
     def snapshot(self, record_id):
@@ -300,7 +319,7 @@ def _records_jobs(records, monitor, step_seconds):
 
 
 class MockDump(DumpService):
-    """A simulated factory partitions backup: the real support rules, scripted steps and fake MACs."""
+    """A simulated factory partitions or device image backup: the real support rules, scripted steps, fake MACs."""
 
     def __init__(self, data_root, records, step_seconds):
         super().__init__(data_root, adb_path=lambda: 'adb', spflash_path=self._mock_tool)
@@ -312,22 +331,31 @@ class MockDump(DumpService):
         from brax_snwriter.app import settings
         return settings.load(self._data_root)['spflash'] or MOCK_SPFLASH_TOOL
 
-    def inspect_package(self, path):
-        if not isinstance(path, str) or not path.strip():
-            raise ValueError('Choose an SP Flash package first.')
+    def inspect_package(self, path=None):
+        if path is None or (isinstance(path, str) and not path.strip()):
+            return {'path': None, 'builtin': True, 'package_name': spflash_dump.BUILTIN_NAME, 'os_hint': None,
+                    'verified': True, 'package_verified': True, 'warning': None,
+                    'partitions': dict(MOCK_PARTITION_SIZES), 'image_partitions': _mock_image_sizes(),
+                    'flash_xml': None, 'scatter': None}
+        if not isinstance(path, str):
+            raise ValueError('The SP Flash package path is not valid.')
         name = path.strip().replace('\\', '/').rsplit('/', 1)[-1]
         name = name[:-4] if name.lower().endswith('.zip') else name
-        return {'path': path.strip(), 'package_name': name, 'os_hint': spflash_dump._os_hint(name),
-                'verified': None, 'package_verified': False,
+        return {'path': path.strip(), 'builtin': False, 'package_name': name,
+                'os_hint': spflash_dump._os_hint(name), 'verified': None, 'package_verified': False,
                 'warning': 'This package has no checksum file next to it, so it is not verified (simulated).',
-                'partitions': dict(MOCK_PARTITION_SIZES), 'flash_xml': None, 'scatter': None}
+                'partitions': dict(MOCK_PARTITION_SIZES), 'image_partitions': _mock_image_sizes(),
+                'flash_xml': None, 'scatter': None}
 
     def _pause(self, ctx, seconds=None):
         time.sleep(self._step_seconds if seconds is None else seconds)
         if ctx.cancelled:
             raise JobCancelled()
 
-    def run(self, ctx, device, package_path, connected=None):
+    def run_rescue(self, ctx, connected=None):
+        return _mock_rescue(self, ctx, connected)
+
+    def run(self, ctx, device, package_path=None, connected=None, mode=dump_jobs.FACTORY):
         support = self.support(device)
         if not support['supported']:
             raise ValueError(support['reason'])
@@ -335,10 +363,12 @@ class MockDump(DumpService):
         if support['restart_needed'] and (connected is None or len(connected) != 1):
             raise ValueError(ONLY_THIS_PHONE)
         package = self.inspect_package(package_path)
-        ctx.log({'msg': package['warning'], 'level': 'warn'})
+        if package['warning']:
+            ctx.log({'msg': package['warning'], 'level': 'warn'})
         self._pause(ctx)
         # Nothing is written in the simulation; the folder is only named, for the failed/cancelled job event.
-        ctx.record_dir = self._dumps / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-mockdump')
+        ctx.record_dir = (Path(self._data_root) / mode.folder /
+                          datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-mockdump'))
         ctx.step(DUMP_STEPS[1])
         if support['restart_needed']:  # Ubuntu Touch with ADB: restarts by itself once unlocked
             _auto_restart(ctx, self._step_seconds, window=CONNECT_TIMEOUT)
@@ -347,10 +377,12 @@ class MockDump(DumpService):
             ctx.log({'msg': 'Restarting the phone into download mode (simulated)'})
         self._pause(ctx)
         ctx.step(DUMP_STEPS[2])
-        names = list(MOCK_PARTITION_SIZES)
+        sizes = package[mode.sizes_key]
+        names = list(sizes)
         for index, name in enumerate(names, 1):
-            self._pause(ctx, self._step_seconds / 2)
-            ctx.log({'msg': f'Read {name} ({index} of {len(names)})'})
+            self._pause(ctx, self._step_seconds / (2 if mode is dump_jobs.FACTORY else 12))
+            if mode is dump_jobs.FACTORY:
+                ctx.log({'msg': f'Read {name} ({index} of {len(names)})'})
             ctx.progress(round(100 * index / len(names)), 100, log=False)
         ctx.step(DUMP_STEPS[3])
         self._pause(ctx)
@@ -359,14 +391,469 @@ class MockDump(DumpService):
         if check == CHECK_MATCHED:
             ctx.log({'msg': 'The dump matches the selected phone (Bluetooth MAC …:B3) (simulated)', 'level': 'ok'})
         ctx.log({'msg': 'Factory MACs: Wi-Fi …:23, Bluetooth …:B3 (simulated)'})
-        record_id = self._records.add_dump(device['serial'], macs)
+        if mode is dump_jobs.FACTORY:
+            record_id = self._records.add_dump(device['serial'], macs)
+        else:
+            record_id = self._records.add_record('image', mode.folder, device['serial'], {
+                'Partitions': str(len(sizes)), 'Size': f'{sum(sizes.values()) / 2**30:.1f} GiB'})
         ctx.step(DUMP_STEPS[4])
         self._pause(ctx)
         fake_sha = hashlib.sha256(record_id.encode()).hexdigest()
-        return {'record_id': record_id, 'path': f'~/BraxDeviceToolkit/dumps/{record_id}',
-                'partitions': {n: {'size': s, 'sha256': fake_sha} for n, s in MOCK_PARTITION_SIZES.items()},
-                'macs': macs, 'package_verified': False,
+        return {'record_id': record_id, 'path': f'~/BraxDeviceToolkit/{mode.folder}/{record_id}',
+                'partitions': {n: {'size': s, 'sha256': fake_sha} for n, s in sizes.items()},
+                'macs': macs, 'package_verified': package['package_verified'],
                 'normal_confirmed': None if support['restart_needed'] else True, 'identity_check': check}
+
+
+def _mock_rescue(service, ctx, connected):
+    """The simulated Rescue readback: the real refusals, scripted steps, the phone of the first mock backup."""
+    ctx.step(dump_jobs.RESCUE_STEPS[0])
+    if connected is not None and len(connected) > 1:
+        raise ValueError(dump_jobs.RESCUE_ONE_PHONE)
+    service._pause(ctx)
+    ctx.step(dump_jobs.RESCUE_STEPS[1])
+    ctx.restart_requested()
+    ctx.log({'msg': dump_jobs.MANUAL_RESTART, 'level': 'warn'})
+    ctx.awaiting_restart(True, deadline=time.time() + CONNECT_TIMEOUT)
+    service._pause(ctx, service._step_seconds * 2)
+    ctx.awaiting_restart(False)
+    ctx.step(dump_jobs.RESCUE_STEPS[2])
+    names = list(MOCK_PARTITION_SIZES)
+    for index, name in enumerate(names, 1):
+        service._pause(ctx, service._step_seconds / 2)
+        ctx.log({'msg': f'Read {name} ({index} of {len(names)})'})
+        ctx.progress(round(100 * index / len(names)), 100, log=False)
+    ctx.step(dump_jobs.RESCUE_STEPS[3])
+    service._pause(ctx)
+    macs = {'wifi_mac': MOCK_WIFI_MAC, 'bt_mac': MOCK_BT_MAC}
+    serial = MOCK_DEVICE['serial']
+    record_id = service._records.add_dump(serial, macs)
+    ctx.log({'msg': f'{dump_jobs.RESCUE_TITLE}: this is {serial}, the phone of an earlier backup (simulated)',
+             'level': 'ok'})
+    fake_sha = hashlib.sha256(record_id.encode()).hexdigest()
+    return {'record_id': record_id, 'path': f'~/BraxDeviceToolkit/dumps/{record_id}', 'serial': serial,
+            'known_phone': True, 'partitions': {n: {'size': z, 'sha256': fake_sha} for n, z in MOCK_PARTITION_SIZES.items()},
+            'macs': macs, 'identity_check': CHECK_SINGLE}
+
+
+def _mock_image_sizes():
+    """The device image partitions of the files built into the app (their real names and sizes)."""
+    return spflash_dump.image_partitions(spflash_dump.builtin_package()['partitions'])
+
+
+class MockData(DataService):
+    """A simulated My data backup: the real support rules, scripted steps and made-up counts."""
+
+    def __init__(self, data_root, records, step_seconds):
+        super().__init__(data_root, adb_path=lambda: 'adb', reachable=lambda adb, serial: True)
+        self._data_root = data_root
+        self._records = records
+        self._step_seconds = step_seconds
+
+    def restore_plan(self, device, record_id):
+        record = next((r for r in self._records.list() if r['id'] == record_id and r['kind'] == 'data'), None)
+        if record is None:
+            raise ValueError('Choose a My data backup first.')
+        support = self.support(device)
+        reason = None if support['supported'] else support['reason']
+        if reason is None and record['os'] != device.get('profile'):
+            made = record['os_label'].split(' ')[0] if record['os'] == 'iodeos' else 'Ubuntu Touch'
+            reason = (f'These files were backed up on {made}. Install {made} first, then restore them: the two '
+                      'systems keep files in different places.')
+        return {'record_id': record_id, 'files': int(record['values']['Files']), 'bytes': 3_420_000_000,
+                'root': support['root'], 'folders': ['DCIM', 'Documents', 'Download'],
+                'same_phone': record['serial'] == device.get('serial'), 'from_serial': record['serial'],
+                'blocked': reason is not None, 'reason': reason,
+                'rules': 'Files that are already on the phone are left as they are; nothing is overwritten or deleted.'}
+
+    def restore(self, ctx, device, record_id):
+        return _mock_data_restore(self, ctx, device, record_id)
+
+    def run(self, ctx, device):
+        support = self.support(device)
+        if not support['supported']:
+            raise ValueError(support['reason'])
+        files, size, apps = 1284, 3_420_000_000, 23
+        for index, step in enumerate(data_jobs.DATA_STEPS):
+            ctx.step(step)
+            for part in range(1, 5):
+                time.sleep(self._step_seconds / 4)
+                if ctx.cancelled:
+                    raise JobCancelled()
+                if index == 2:
+                    ctx.progress(part * 25, 100, log=False)
+        record_id = self._records.add_record('data', data_jobs.FOLDER, device['serial'], {
+            'Files': str(files), 'Size': f'{size / 2**20:.1f} MiB', 'Apps listed': str(apps)})
+        ctx.log({'msg': f'My data backup saved: {files} files (simulated)', 'level': 'ok'})
+        return {'record_id': record_id, 'path': f'~/BraxDeviceToolkit/{data_jobs.FOLDER}/{record_id}',
+                'files': files, 'bytes': size, 'apps': apps, 'folders': ['DCIM', 'Documents', 'Download']}
+
+
+MOCK_WRONG_PASSCODE = '0000'  # the one passcode the simulated phone refuses
+
+
+class MockFull(full_jobs.FullDataService):
+    """A simulated full backup and restore: the real support and passcode rules, scripted steps."""
+
+    def __init__(self, data_root, records, step_seconds):
+        super().__init__(data_root, adb_path=lambda: 'adb', reachable=lambda adb, serial: True)
+        self._records = records
+        self._step_seconds = step_seconds
+
+    def _steps(self, ctx, steps, busy):
+        for index, step in enumerate(steps):
+            ctx.step(step)
+            for part in range(1, 5):
+                time.sleep(self._step_seconds / 4)
+                if ctx.cancelled:
+                    raise JobCancelled()
+                if index == busy:
+                    ctx.progress(part * 25, 100, log=False)
+
+    def run(self, ctx, device, passcode):
+        support = self.support(device)
+        if not support['supported']:
+            raise ValueError(support['reason'])
+        if full_jobs._passcode(passcode) == MOCK_WRONG_PASSCODE:
+            raise full_jobs.NothingChanged(full_jobs.WRONG_PASSCODE)
+        files, size = 48211, 7_840_000_000
+        self._steps(ctx, full_jobs.STEPS, 1)
+        record_id = self._records.add_record('full', full_jobs.FOLDER, device['serial'], {
+            'Files': str(files), 'Size': f'{size / 2**30:.2f} GiB'})
+        ctx.log({'msg': f'Full backup saved: {files} files (simulated)', 'level': 'ok'})
+        return {'record_id': record_id, 'path': f'~/BraxDeviceToolkit/{full_jobs.FOLDER}/{record_id}', 'files': files,
+                'bytes': size, 'folders': ['android-data', 'system-data', 'user-data'], 'changed_while_read': False}
+
+    def restore_plan(self, device, record_id):
+        record = next((r for r in self._records.list() if r['id'] == record_id and r['kind'] == 'full'), None)
+        if record is None:
+            raise ValueError('Choose a full backup first.')
+        support = self.support(device)
+        reason = None if support['supported'] else support['reason']
+        if reason is None and record['serial'] != device.get('serial'):
+            reason = (f'This full backup was made on {record["serial"]}. It holds that phone\'s system settings, so it '
+                      'is restored only to that phone.')
+        return {'record_id': record_id, 'bytes': 7_840_000_000, 'files': int(record['values']['Files']),
+                'os_label': record.get('os_label'), 'from_serial': record['serial'],
+                'same_phone': bool(device) and record['serial'] == device.get('serial'),
+                'blocked': reason is not None, 'reason': reason, 'confirm_word': full_jobs.RESTORE_WORD,
+                'rules': ('Apps, app data, settings and files of the backup replace those on the phone, then the '
+                          'phone restarts. Afterwards its passcode is the one it had when the backup was made.')}
+
+    def restore(self, ctx, device, record_id, passcode, typed):
+        try:
+            plan = self.restore_plan(device, record_id)
+        except ValueError as exc:
+            raise full_jobs.NothingChanged(str(exc)) from None
+        if plan['blocked']:
+            raise full_jobs.NothingChanged(plan['reason'])
+        if typed != full_jobs.RESTORE_WORD:
+            raise full_jobs.NothingChanged(f'Type {full_jobs.RESTORE_WORD} to confirm.')
+        if full_jobs._passcode(passcode) == MOCK_WRONG_PASSCODE:
+            raise full_jobs.NothingChanged(full_jobs.WRONG_PASSCODE)
+        self._steps(ctx, full_jobs.RESTORE_STEPS, 2)
+        ctx.log({'msg': 'Full restore: everything was written back (simulated)', 'level': 'ok'})
+        return {'record_id': record_id, 'bytes': plan['bytes'], 'files': plan['files'], 'back': True,
+                'note': ('The phone restarts with the apps, settings and files of the backup. Unlock it with the '
+                         'passcode it had when the backup was made.')}
+
+
+def _mock_data_restore(service, ctx, device, record_id):
+    plan = service.restore_plan(device, record_id)
+    if plan['blocked']:
+        raise ValueError(plan['reason'])
+    for index, step in enumerate(data_jobs.RESTORE_STEPS):
+        ctx.step(step)
+        for part in range(1, 5):
+            time.sleep(service._step_seconds / 4)
+            if ctx.cancelled:
+                raise JobCancelled()
+            if index == 2:
+                ctx.progress(part * 25, 100, log=False)
+    ctx.log({'msg': f'My data restore: {plan["files"]} files copied (simulated)', 'level': 'ok'})
+    return {'record_id': record_id, 'copied': plan['files'], 'bytes': plan['bytes'], 'already_there': 0,
+            'kept_different': [], 'root': plan['root']}
+
+
+MOCK_CATALOG = (('iode-7.10-20261127-brax3-spflash.zip', 1597122934), ('iode-7.9-20261020-brax3-spflash.zip', 1599653711),
+                ('ubuntutouchos-0.9.8-beta-20261130-brax3-spflash.zip', 2146632043))
+MOCK_IMAGES = ('preloader', 'preloader_backup', 'vbmeta_a', 'md1img_a', 'lk_a', 'boot_a', 'vendor_boot_a', 'dtbo_a',
+               'tee_a', 'logo_a', 'super', 'userdata')
+
+
+def mock_patch_plan():
+    """The identity plan of a simulated backup: the factory partitions at their real sizes, no files."""
+    from unittest import mock as _mock
+
+    def plan(folder, backup_folder, partitions):
+        return {'images': [{'partition': n, 'size': MOCK_PARTITION_SIZES.get(n, 8 * 1024 * 1024)}
+                           for n in spflash_dump.FACTORY_PARTITIONS]}
+    return _mock.patch.object(install_jobs.spflash_install, 'identity_plan', side_effect=plan)
+
+
+class MockInstall(install_jobs.InstallService):
+    """A simulated Install OS: the real review rules and wording; no download, no tool, no phone write."""
+
+    def __init__(self, data_root, dump, records, step_seconds):
+        super().__init__(data_root, adb_path=lambda: 'adb', spflash_path=lambda: MOCK_SPFLASH_TOOL, dump=dump,
+                         records=records)
+        self._step_seconds = step_seconds
+        self._downloaded = set()
+
+    def catalog(self, refresh=False):
+        rows = []
+        for name, size in MOCK_CATALOG:
+            rows.append({**install_jobs.describe(name), 'name': name, 'size': size, 'signed': True,
+                         'path': f'~/BraxDeviceToolkit/packages/{name}' if name in self._downloaded else None})
+        return install_jobs.latest(rows)
+
+    def _wait(self, ctx, steps, parts=4):
+        for step in steps:
+            ctx.step(step)
+            for part in range(1, parts + 1):
+                time.sleep(self._step_seconds / parts)
+                if ctx.cancelled:
+                    raise JobCancelled()
+                ctx.progress(part * 100 // parts, 100, log=False)
+
+    def download(self, ctx, name):
+        if name not in dict(MOCK_CATALOG):
+            raise ValueError(f'{name} is not in the Brax catalog.')
+        self._wait(ctx, ['Download'], parts=8)
+        self._downloaded.add(name)
+        return {'path': f'~/BraxDeviceToolkit/packages/{name}', 'name': name}
+
+    def prepare(self, ctx, path, official=False):
+        name = str(path or '').replace('\\', '/').rsplit('/', 1)[-1]
+        info = install_jobs.describe(name)
+        if info is None:
+            raise ValueError('This file is not an iodéOS or Ubuntu Touch SP Flash package for the BraX3 '
+                             '(…-brax3-spflash.zip). Other packages are not installed by this version.')
+        self._wait(ctx, install_jobs.PREPARE_STEPS)
+        images = [{'partition': n, 'file': n.removesuffix('_a') + '.img', 'path': f'/mock/{n}.img',
+                   'size': 1_800_000_000 if n == 'super' else 8_000_000, 'partition_size': 0} for n in MOCK_IMAGES]
+        prepared = {**info, 'path': str(path), 'name': name, 'size': dict(MOCK_CATALOG).get(name, 1_600_000_000),
+                    'sha256': hashlib.sha256(name.encode()).hexdigest(), 'signature': True, 'trust': 'Verified by Brax',
+                    'images': [{k: i[k] for k in ('partition', 'file', 'size')} for i in images], 'has_userdata': True}
+        self._prepared[str(path)] = {'public': prepared, 'plan': {'images': images}, 'extracted': None,
+                                     'official': bool(official)}
+        return prepared
+
+    def _slot_check(self, device, profile, add):
+        add('pass', 'The phone starts from slot A, which the package installs')
+
+    def _restore_entry(self, backup):
+        """The simulated 'package' of a restore from a device image: no download, no files."""
+        row = next((r for r in self._records.list() if r['kind'] == 'image' and r['id'] == backup), None)
+        if row is None:
+            raise ValueError('The device image backup was not found on this PC.')
+        key = install_jobs.BACKUP_PATH + row['id']
+        images = [{'partition': n, 'file': n.removesuffix('_a') + '.img', 'path': f'/mock/{n}.img',
+                   'size': 1_800_000_000 if n == 'super' else 8_000_000, 'partition_size': 0} for n in MOCK_IMAGES]
+        public = {'family': row.get('os'), 'os_label': install_jobs.FAMILIES.get(row.get('os'), 'iodéOS'), 'version': '',
+                  'date': row['created'][:10], 'path': key, 'name': f'Device image of {row["created"][:10]}',
+                  'size': 10_600_000_000, 'sha256': None, 'signature': True, 'trust': 'Your own backup',
+                  'images': [{k: i[k] for k in ('partition', 'file', 'size')} for i in images], 'has_userdata': True,
+                  'from_backup': True}
+        self._prepared[key] = {'public': public, 'plan': {'images': images}, 'extracted': None, 'official': True,
+                               'backup': row['id']}
+        return key
+
+    def _dump_backup(self, backup):
+        """A simulated factory backup: the row, and a manifest made from it."""
+        row = next((r for r in self._records.list() if r['kind'] == 'dump' and r['id'] == backup), None)
+        if row is None:
+            raise ValueError('The factory partitions backup was not found on this PC.')
+        values = row.get('values') or {}
+        return row, {'serial': row['serial'], 'macs': {'wifi_mac': values.get('Wi-Fi MAC'), 'bt_mac': values.get('Bluetooth MAC')}}
+
+    def identity_review(self, device, connected, backup):
+        """The real rules, without files: no partition table is assembled."""
+        with mock_patch_plan():
+            review = super().identity_review(device, connected, backup)
+        return review
+
+    def identity_run(self, ctx, device, connected, backup, typed):
+        from brax_snwriter.app.jobs import NothingWritten
+        ctx.step(install_jobs.IDENTITY_STEPS[0])
+        try:
+            review = self.identity_review(device, connected, backup)
+            blocks = [c['text'] for c in review['checks'] if c['level'] == 'block']
+            if blocks:
+                raise ValueError(blocks[0])
+            if typed != review['confirm_word']:
+                raise ValueError(f'Type {review["confirm_word"]} to confirm the identity restore.')
+        except ValueError as exc:
+            raise NothingWritten(f'{exc} Nothing was written to the phone.') from None
+        ctx.restart_requested()
+        self._wait(ctx, install_jobs.IDENTITY_STEPS[1:3])
+        ctx.step(install_jobs.IDENTITY_STEPS[3])
+        time.sleep(self._step_seconds)
+        return {'record_id': 'mock-identity', 'path': '~/BraxDeviceToolkit/installs/mock-identity', 'restored_from': backup,
+                'partitions': list(review['writes']),
+                'first_start': {'confirmed': True, 'fingerprint': device.get('fingerprint'),
+                                'message': 'The phone started again (simulated).'},
+                'check': 'Check the IMEIs (dial *#06#), the Wi-Fi and Bluetooth addresses and the serial on the phone.'}
+
+    def _restore_review(self, review, device, path, backup):
+        """The real rules that need no files: the backup must exist, be verified, of this phone and of the package's OS."""
+        package = self._prepared[str(path)]['public']
+        row = next((r for r in self._records.list() if r['kind'] == 'image' and r['id'] == backup), None)
+        if row is None:
+            raise ValueError('The device image backup was not found on this PC.')
+        checks = review['checks']
+        label = row.get('os_label') or 'the backup'
+        checks.append({'level': 'pass', 'text': f'Device image of {row["created"][:10]} ({label}): manifest checksum matches'})
+        if review.get('serial') and row['serial'] != review['serial']:
+            checks.append({'level': 'block', 'text': install_jobs.OTHER_PHONE.format(serial=row['serial'])})
+        if row.get('os') != package['family']:
+            checks.append({'level': 'block', 'text': f'The backup was made on {label}, but the package is '
+                           f'{package["os_label"]}. Choose the {label} package: it gives the partition table the backup needs.'})
+        if package.get('from_backup'):
+            checks[0] = {'level': 'pass', 'text': f'No download needed: the {package["os_label"]} partition table and '
+                                                  'the first-stage loader are built into the app'}
+        else:
+            checks.append({'level': 'pass', 'text': f'The backup is the same build as {package["name"]}'})
+        from_package = [n for n in MOCK_IMAGES if n in install_jobs.spflash_install.RESTORE_FROM_PACKAGE]
+        from_backup = [n for n in MOCK_IMAGES if n not in from_package]
+        review.update(
+            blocked=any(c['level'] == 'block' for c in checks), method='upgrade',
+            method_label=install_jobs.METHOD_LABELS['upgrade'], downgrade=False,
+            data={'must_wipe': True, 'wipe': True, 'reason': install_jobs.RESTORE_ERASES},
+            writes=from_backup + from_package, bytes=10_600_000_000, confirm_word=install_jobs.RESTORE_WORD,
+            restore={'id': row['id'], 'created': row['created'], 'os_label': row.get('os_label'),
+                     'from_backup': from_backup, 'from_package': from_package,
+                     'without_package': bool(package.get('from_backup'))})
+        return review
+
+    def run(self, ctx, device, connected, path, wipe, typed, rescue=None, backup=None):
+        from brax_snwriter.app.jobs import NothingWritten
+        ctx.step(install_jobs.INSTALL_STEPS[0])
+        try:
+            review = self.review(device, connected, path, wipe, rescue=rescue, backup=backup)
+            if review.get('rescue'):
+                device = {'serial': review['serial'], 'fingerprint': None}
+            blocks = [c['text'] for c in review['checks'] if c['level'] == 'block']
+            if blocks:
+                raise ValueError(blocks[0])
+            if review['data']['must_wipe'] and wipe is not True:
+                raise ValueError(review['data']['reason'])
+            if typed != review['confirm_word']:
+                raise ValueError(f'Type {review["confirm_word"]} to confirm the {"restore" if backup is not None else "install"}.')
+        except ValueError as exc:
+            raise NothingWritten(f'{exc} Nothing was written to the phone.') from None
+        package = review['package']
+        ctx.restart_requested()
+        self._wait(ctx, install_jobs.INSTALL_STEPS[1:2])
+        ctx.log({'msg': install_jobs.DO_NOT_UNPLUG + ' (simulated)', 'level': 'info'})
+        self._wait(ctx, install_jobs.INSTALL_STEPS[2:3], parts=10)
+        ctx.step(install_jobs.INSTALL_STEPS[3])
+        time.sleep(self._step_seconds)
+        wiped = review['data']['wipe']
+        first = self._first_start(ctx, device['serial'], package, True) if wiped else {
+            'confirmed': True, 'fingerprint': device.get('fingerprint'),
+            'message': f'The phone started and reports {package["os_label"]} (simulated).'}
+        return {'record_id': 'mock-install', 'path': '~/BraxDeviceToolkit/installs/mock-install',
+                'package': package['name'], 'os_label': package['os_label'], 'version': package['version'],
+                'partitions': len(review['writes']), 'wiped': wiped, 'method': review['method'],
+                'restored_from': review['restore']['id'] if backup is not None else None, 'first_start': first}
+
+
+class MockPcSetup(pcsetup_jobs.PcSetupService):
+    """A simulated Setup: the real rows and wording; SP Flash Tool and the udev rules start missing.
+
+    A fix downloads and installs nothing: it waits and marks the row as fixed.
+    """
+
+    def __init__(self, data_root, step_seconds):
+        super().__init__(data_root, host='linux')
+        self._step_seconds = step_seconds
+        self._fixed = {'platform-tools', 'dialout'}
+
+    def _row(self, row_id):
+        package = pcsetup_jobs.PACKAGES['linux'].get(row_id)
+        if row_id in self._fixed:
+            status, detail, trust = {
+                'platform-tools': ('ok', '37.0.3 · ~/BraxDeviceToolkit/tools/platform-tools/37.0.3/platform-tools/adb', 'Google · checksum'),
+                'spflash': ('ok', '~/BraxDeviceToolkit/tools/sp-flash-tool/v6.2228/SP_Flash_Tool_v6.2228_Linux/SPFlashToolV6.sh', 'Brax signature'),
+                'udev': ('ok', '/etc/udev/rules.d/70-brax3.rules · also keeps ModemManager off the phone', 'Built into the app'),
+                'dialout': ('ok', 'You are in the dialout group.', None),
+                'shell': ('ok', '~/BraxDeviceToolkit/tools/platform-tools/37.0.3/platform-tools is on PATH in ~/.bashrc. '
+                                'Open a new terminal to use adb and fastboot.', None)}[row_id]
+        elif row_id == 'shell':
+            status, trust = 'optional', None
+            detail = ('adb and fastboot do not run in a terminal. Fix adds '
+                      '~/BraxDeviceToolkit/tools/platform-tools/37.0.3/platform-tools to PATH in ~/.bashrc.')
+        else:
+            status, trust = 'missing', None
+            detail = ('Not found. Fix installs v6.2228 from the Brax downloads page.' if row_id == 'spflash' else
+                      "Without them the phone's ports need root, and ModemManager may probe the phone while it starts.")
+        return {'id': row_id, 'name': pcsetup_jobs.NAMES[row_id], 'status': status,
+                'status_label': pcsetup_jobs.STATUS_LABELS[status], 'detail': detail, 'trust': trust,
+                'source': package.source if package else 'Built into the app' if row_id == 'udev' else 'This PC',
+                'fixable': status != 'ok', 'admin': row_id in pcsetup_jobs.ADMIN,
+                'version': package.version if package else None, 'size': package.size if package else None}
+
+    def fix(self, ctx, ids):
+        if not isinstance(ids, (list, tuple)) or not ids or any(i not in pcsetup_jobs.ROWS['linux'] for i in ids):
+            raise ValueError('Choose what to fix from the checklist.')
+        for index, row_id in enumerate(ids):
+            ctx.step(pcsetup_jobs.NAMES[row_id])
+            for part in range(1, 5):
+                time.sleep(self._step_seconds / 2)
+                if ctx.cancelled:
+                    raise JobCancelled()
+                ctx.progress(part * 25, 100, log=False)
+            self._fixed.add(row_id)
+            ctx.log({'msg': f'Setup: {pcsetup_jobs.NAMES[row_id]} fixed (simulated)', 'level': 'ok'})
+        return {'fixed': list(ids), 'failed': {}, **self.check()}
+
+
+class MockSupport(SupportService):
+    """A simulated support bundle: the real collect, review and save, with made-up phone output.
+
+    The bundle is a real zip in support/, named ..._simulated.zip and marked simulated in bundle.json.
+    """
+
+    simulated = True
+
+    def __init__(self, data_root, bus, step_seconds):
+        super().__init__(data_root, adb_path=lambda: 'adb', runner=self._shell, popen=self._bugreport_process,
+                         reachable=lambda adb, serial: True, poll=min(0.3, step_seconds),
+                         session=lambda: [e for e in bus.history(2000) if e.get('type') == 'activity'],
+                         identifiers=lambda serial: ['490154203237518', '356938035643809'])
+        self._step_seconds = step_seconds
+
+    def _shell(self, argv, **_kwargs):
+        import subprocess
+        time.sleep(self._step_seconds / 3)
+        serial, command = argv[2], argv[-1]
+        if command == 'dmesg':  # as a release build answers
+            return subprocess.CompletedProcess(argv, 1, b'', b'dmesg: klogctl: Permission denied\n')
+        text = f'(simulated output of: {command})\n[ro.serialno]: [{serial}]\nimei 490154203237518\n'
+        return subprocess.CompletedProcess(argv, 0, text.encode('utf-8'), b'')
+
+    def _bugreport_process(self, argv, **_kwargs):
+        service = self
+
+        class Process:
+            returncode = None
+
+            def communicate(self, timeout=None):
+                import zipfile
+                time.sleep(service._step_seconds)
+                with zipfile.ZipFile(argv[-1], 'w') as report:
+                    report.writestr('bugreport.txt', f'(simulated bugreport)\nserial {argv[2]}\n')
+                self.returncode = 0
+                return b'', None
+
+            def poll(self):
+                return self.returncode
+
+            def kill(self):
+                self.returncode = -9
+
+        return Process()
 
 
 class MockIdentity(IdentityService):
@@ -482,7 +969,20 @@ def build_services(bus, data_root, step_seconds=STEP_SECONDS, scenario=None):
     registry.update(identity_jobs.job_kinds(identity, monitor))
     dump = MockDump(data_root, records, step_seconds)
     registry.update(dump_jobs.job_kinds(dump, monitor))
+    data = MockData(data_root, records, step_seconds)
+    registry.update(data_jobs.job_kinds(data, monitor))
+    full = MockFull(data_root, records, step_seconds)
+    registry.update(full_jobs.job_kinds(full, monitor))
+    support = MockSupport(data_root, bus, step_seconds)
+    pcsetup = MockPcSetup(data_root, step_seconds)
+    install = MockInstall(data_root, dump, records, step_seconds)
+    registry.update(install_jobs.job_kinds(install, monitor))
+    registry.update(pcsetup_jobs.job_kinds(pcsetup))
+    registry.update(support_jobs.job_kinds(support, monitor))
     identity_jobs.announce_pending(identity, bus)
     jobs = MockJobRunner(bus, data_root, MOCK_RECOVERY) if scenario == 'recovery' else JobRunner(bus, data_root)
-    return Services(monitor=monitor, jobs=jobs, identity=identity, records=records, dump=dump,
-                    registry=registry, simulated=True)
+    # Simulated: no downloads page is read; the check always finds nothing newer.
+    update = update_jobs.UpdateService(data_root, emit=lambda state: bus.emit({'type': 'update', **state}),
+                                       package=lambda: None, index=lambda url: [])
+    return Services(monitor=monitor, jobs=jobs, identity=identity, records=records, dump=dump, data=data, full=full,
+                    update=update, support=support, pcsetup=pcsetup, install=install, registry=registry, simulated=True)

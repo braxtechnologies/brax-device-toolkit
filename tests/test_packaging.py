@@ -23,6 +23,38 @@ class CollectLicensesTests(unittest.TestCase):
                          'typing_extensions', 'pyinstaller'} <= set(tool.WINDOWS_PACKAGES))
         self.assertNotIn('tk', ' '.join(tool.WINDOWS_PACKAGES).lower())
 
+    def test_linux_build_lists_the_qt_binding_and_ships_its_notices(self):
+        tool = load_collect_licenses()
+        self.assertTrue({'pyserial', 'pywebview', 'qtpy', 'pyinstaller'} <= set(tool.LINUX_PACKAGES))
+        self.assertEqual(set(tool.QT_PACKAGES), {'PySide6', 'shiboken6'})
+        for name in tool.QT_NOTICES:
+            self.assertTrue((ROOT / 'licenses' / name).is_file(), name)
+        self.assertIn('LGPL', (ROOT / 'licenses' / 'pyside6-qt-NOTICE.txt').read_text(encoding='utf-8'))
+        installed = [n for n in ('pyserial', 'pywebview', 'qtpy') if tool.installed(n)]
+        if 'pywebview' not in installed:
+            self.skipTest('pywebview is not installed')
+        with tempfile.TemporaryDirectory() as tmp:
+            tool.collect(Path(tmp), installed, tool.QT_NOTICES)
+            names = {p.name for p in Path(tmp).iterdir()}
+        self.assertTrue(set(tool.QT_NOTICES) <= names)
+        self.assertNotIn('webview2-NOTICE.txt', names)
+
+    def test_jenkins_pipeline_builds_signs_and_publishes_only_on_request(self):
+        text = (ROOT / 'jenkins' / 'build.pipeline').read_text(encoding='utf-8')
+        for needle in ("name: 'PUBLISH_ARTIFACTS',\n            defaultValue: false", './linux/build-appimage.sh dist',
+                       "credentialsId: 'brax_minisign_key'", "credentialsId: 'download-server-ssh'",
+                       'when { expression { params.PUBLISH_ARTIFACTS } }', 'unittest discover -s tests',
+                       'the published package differs from the built one'):
+            self.assertIn(needle, text, needle)
+        self.assertIn('docker build -t brax-toolkit-build:ci jenkins', text)
+        self.assertIn('FROM python:3.12-bookworm', (ROOT / 'jenkins' / 'Dockerfile').read_text(encoding='utf-8'))
+        self.assertNotIn('sshpass -p', text)       # the password is never put on a command line
+
+    def test_linux_requirements_use_the_lgpl_binding(self):
+        text = (ROOT / 'requirements.txt').read_text(encoding='utf-8')
+        self.assertIn('PySide6', text)
+        self.assertNotIn('PyQt', text)
+
     def test_collects_notices_and_fallbacks_without_tk(self):
         tool = load_collect_licenses()
         installed = [name for name in ('pyserial', 'pywebview', 'bottle', 'proxy_tools', 'typing_extensions')

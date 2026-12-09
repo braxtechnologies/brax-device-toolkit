@@ -57,6 +57,7 @@ function headline(device, recovery, support, latest) {
 function Connected({ device, recovery, pending, busy }) {
   const [support, setSupport] = useState(null);
   const [latest, setLatest] = useState(undefined); // undefined until known
+  const [records, setRecords] = useState([]);
   const serial = device.serial;
 
   useEffect(() => {
@@ -64,6 +65,7 @@ function Connected({ device, recovery, pending, busy }) {
     setLatest(undefined);
     bridge.call('records_support').then((v) => { if (live) setSupport(v); }).catch(() => { if (live) setSupport(null); });
     bridge.call('latest_identity', serial).then((v) => { if (live) setLatest(v || null); }).catch(() => {});
+    bridge.call('records_list').then((v) => { if (live) setRecords(v || []); }).catch(() => {});
     return () => { live = false; };
   }, [serial, device.supported, busy]);
 
@@ -97,8 +99,12 @@ function Connected({ device, recovery, pending, busy }) {
         <span class="cap">Backups for this serial</span>
         <div class="row"><span class=${`dot ${latest ? (latest.verified ? 'ok' : 'risk') : 'warn'}`}></span><span class="grow t1">Identity</span>
           <span class="sm">${latest ? `${when(latest.created)} · ${latest.verified ? 'verified' : 'checksum mismatch'}` : 'None yet'}</span></div>
-        <div class="row"><span class="dot"></span><span class="grow t1">Device image</span><span class="sm t4">Later 0.1.0-beta build</span></div>
-        <div class="row"><span class="dot"></span><span class="grow t1">My data</span><span class="sm t4">Later 0.1.0-beta build</span></div>
+        ${[['image', 'Device image'], ['data', 'My data']].map(([kind, label]) => {
+          const last = records.find((r) => r.kind === kind && r.serial === serial) || null;
+          return html`
+            <div class="row"><span class=${`dot ${last ? (last.verified ? 'ok' : 'risk') : 'warn'}`}></span><span class="grow t1">${label}</span>
+              <span class="sm">${last ? `${when(last.created)} · ${last.verified ? 'verified' : 'checksum mismatch'}` : 'None yet'}</span></div>`;
+        })}
         <hr class="hr" />
         <div class="row wrap">
           <${RouteLink} to="backup" className="btn s">Open backups<//>

@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-DEFAULTS = {"theme": "light", "adb": "", "first_run_done": False, "spflash": ""}
+DEFAULTS = {"theme": "light", "adb": "", "first_run_done": False, "spflash": "", "auto_update": True}
 
 
 def load(root):

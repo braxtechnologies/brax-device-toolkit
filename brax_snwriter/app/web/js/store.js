@@ -19,10 +19,23 @@ let state = {
   // The SP Flash Tool launcher found from the spflash setting or the usual places, or null.
   spflash_tool: null,
   job: null,
+  // Toolkit updates (update_state / 'update' events): {status, current, latest, message, done, total, auto,
+  // can_install}; status is idle, checking, current, available, downloading, waiting, installed or error.
+  update: null,
   recovery: null,
   // An identity write not verified yet ({serial, values, record, saved, earlier_run, unreadable}), or null.
   pending_verify: null,
   activity: [],
+  // Why the active phone cannot be changed now (a screen holds it for a flow that is not a running job), or null.
+  device_hold: null,
+  // The OS family chosen on the Restore screen for Install OS ('iodeos' or 'ubuntu-touch'), or null.
+  install_intent: null,
+  // Set by Rescue: {serial, symptom} of a phone that does not start, for which Install OS then installs.
+  install_rescue: null,
+  // Set by Restore: {record, os, os_label, created} of the device image backup the Install OS screen restores.
+  install_restore: null,
+  // Where the Rescue wizard is ({stage, symptom, cable, read, dismissed}); kept while other screens are open.
+  rescue_flow: null,
   route: DEFAULT_ROUTE,
 };
 const subscribers = new Set();
@@ -67,7 +80,19 @@ export function finishFirstRun() {
   bridge.call('update_settings', { first_run_done: true }).catch(() => {});
 }
 
+// Why the active phone cannot be changed now, or null: a running task, or a flow that holds the phone
+// (Install OS, from choosing the package to the result). The Python side refuses it during a task too.
+export function deviceLock(s = state) {
+  if (s.job && s.job.state === 'running') return 'A task is running on this phone. You can choose another phone when it has finished or failed.';
+  return s.device_hold;
+}
+
+export function holdDevice(reason) {
+  if (state.device_hold !== reason) setState({ device_hold: reason });
+}
+
 export function selectDevice(serial) {
+  if (deviceLock()) return Promise.resolve();
   return bridge.call('select_device', serial).catch(() => {});
 }
 
@@ -85,6 +110,9 @@ bridge.on('devices', (event) => {
   const devices = event.devices || [];
   const device = devices.find((d) => d.serial === event.selected) || devices[0] || null;
   setState({ devices, device, adb_error: event.adb_error || null });
+  // The lock of an unfinished install clears itself once its phone is seen started normally
+  // (Api.get_state); ask again when the phones change while a lock is shown.
+  if (state.recovery) refreshState();
 });
 // A job event carries id, kind, state, step, done, total, result, error, awaiting_restart (the job
 // waits for the user to restart the phone by hand; the screens show RestartHint), awaiting_unlock (the
@@ -101,6 +129,7 @@ bridge.on('job', (event) => {
   if (event.state !== 'running') refreshState();
 });
 bridge.on('activity', (event) => appendActivity([event]));
+bridge.on('update', (event) => setState({ update: event }));
 
 /** Reloads app, device, job and recovery state from Python (or the mock). */
 export async function refreshState() {
@@ -131,6 +160,7 @@ export async function loadState() {
   }
   await refreshState();
   setState({ loaded: true });
+  bridge.call('update_state').then((update) => { if (!state.update) setState({ update }); }).catch(() => {});
   try {
     appendActivity(await bridge.call('activity', ACTIVITY_LIMIT));
   } catch (err) {

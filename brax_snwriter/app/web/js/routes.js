@@ -2,11 +2,11 @@
 // is a device task: app.js shows a device state screen instead while the phone can't run it.
 export const ROUTES = [
   { id: 'home', label: 'Home', module: 'Home.js' },
-  { id: 'pcsetup', label: 'PC Setup', module: 'Unavailable.js' },
+  { id: 'pcsetup', label: 'Setup', module: 'PCSetup.js' },
   { id: 'backup', label: 'Backup & Restore', module: 'Backup.js', device: true },
-  { id: 'install', label: 'Install OS', module: 'Unavailable.js' },
-  { id: 'rescue', label: 'Rescue', module: 'Unavailable.js' },
-  { id: 'identity', label: 'Identity', module: 'Identity.js', device: true },
+  { id: 'install', label: 'Install OS', module: 'Install.js' },
+  { id: 'rescue', label: 'Rescue', module: 'Rescue.js' },
+  { id: 'identity', label: 'Write Identity', module: 'Identity.js', device: true },
   { id: 'logs', label: 'Logs & Support', module: 'Logs.js' },
   { id: 'settings', label: 'Settings & About', module: 'Settings.js' },
 ];

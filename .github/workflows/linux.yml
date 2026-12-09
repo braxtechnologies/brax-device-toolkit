@@ -27,4 +27,4 @@ jobs:
       - name: Test
         run: xvfb-run -a python -m unittest discover -s tests
       - name: Check shell scripts
-        run: sh -n linux/setup.sh && sh -n linux/brax-device-toolkit
+        run: sh -n linux/setup.sh && sh -n linux/brax-device-toolkit && sh -n linux/build-appimage.sh

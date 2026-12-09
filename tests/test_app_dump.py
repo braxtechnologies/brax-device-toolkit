@@ -132,8 +132,9 @@ class FakeTool:
         self.kwargs = kwargs
         if self.start_error:
             raise spflash_dump.DumpError(self.start_error)
-        self.test.assertEqual(spflash_dump._validate_config(config_path, out_dir, flash_xml, log_dir),
-                              len(spflash_dump.FACTORY_PARTITIONS))
+        allowed = kwargs.get('allowed', spflash_dump.FACTORY_PARTITIONS)
+        self.test.assertEqual(spflash_dump._validate_config(config_path, out_dir, flash_xml, log_dir, allowed),
+                              len(allowed))
         on_started()
         self.events.append('started')
         if self.cancel_after_start:
@@ -141,7 +142,7 @@ class FakeTool:
             deadline = time.monotonic() + 2
             while not should_cancel() and time.monotonic() < deadline:
                 time.sleep(0.01)
-            raise spflash_dump.DumpCancelled('The factory partitions backup was cancelled.')
+            raise spflash_dump.DumpCancelled('The backup was cancelled.')
         if self.wait_reboot:
             self.test.assertTrue(self.adb.rebooted.wait(2), 'adb reboot was not sent')
             self.events.append('rebooted')
@@ -217,6 +218,18 @@ class DumpSupportTests(DumpTestBase):
         self.assertEqual(info['partitions'], SIZES)
         self.assertTrue(info['warning'])
 
+    def test_inspect_without_a_path_uses_the_built_in_files(self):
+        for path in (None, '', '  '):
+            info = self.service.inspect_package(path)
+            self.assertEqual((info['builtin'], info['path'], info['package_verified'], info['warning'],
+                              info['os_hint']), (True, None, True, None, None))
+            self.assertEqual(info['package_name'], spflash_dump.BUILTIN_NAME)
+            self.assertEqual(list(info['partitions']), list(spflash_dump.FACTORY_PARTITIONS))
+            self.assertTrue(Path(info['flash_xml']).is_file())
+        self.assertIs(self.service.inspect_package(str(self.package))['builtin'], False)
+        with self.assertRaisesRegex(ValueError, 'not valid'):
+            self.service.inspect_package(7)
+
     def test_inspect_zip_with_matching_sidecar_is_verified(self):
         zip_path = self.package.parent / 'pkg.zip'
         with zipfile.ZipFile(zip_path, 'w') as z:
@@ -243,7 +256,73 @@ class DumpWiringTests(DumpTestBase):
         self.assertEqual(services.dump.tool(), str(self.tool_path))
 
 
+class ImageJobTests(DumpTestBase):
+    """The device image backup: the same readback of every partition except user data, into images/."""
+    EXTRA = {'boot_a': 8192, 'super': 16384, 'userdata': 4096, 'pgpt': 4096, 'preloader': 4096, 'otp': 4096,
+             'flashinfo': 4096, 'sgpt': 4096}
+
+    def setUp(self):
+        super().setUp()
+        self.package = make_package(self.package.parent / 'full', sizes={**SIZES, **self.EXTRA})
+        self.image_sizes = {**SIZES, 'boot_a': 8192, 'super': 16384}
+
+    def test_inspect_lists_the_image_without_user_data_and_reserved_regions(self):
+        info = self.service.inspect_package(str(self.package))
+        self.assertEqual(info['image_partitions'], self.image_sizes)
+        self.assertEqual(info['partitions'], SIZES)
+        builtin = self.service.inspect_package()['image_partitions']
+        self.assertFalse(set(builtin) & set(spflash_dump.IMAGE_EXCLUDED))
+        self.assertTrue({'super', 'boot_a', 'boot_b', 'nvram', 'md1img_a'} <= set(builtin))
+        self.assertGreater(sum(builtin.values()), 10 * 2**30)
+
+    def test_image_job_saves_into_images_and_is_listed(self):
+        tool = self.fake_tool(sizes=self.image_sizes)
+        ctx = FakeCtx()
+        result = self.service.run(ctx, iode_device(), str(self.package), mode=dump_module.IMAGE)
+        folder = Path(result['path'])
+        self.assertEqual(folder.parent, self.root / 'images')
+        self.assertEqual({n: p['size'] for n, p in result['partitions'].items()}, self.image_sizes)
+        self.assertFalse((folder / 'userdata.img').exists())
+        self.assertEqual(tool.kwargs['total_timeout'], dump_module.IMAGE_READ_TIMEOUT)
+        self.assertEqual(tool.kwargs['allowed'], tuple(self.image_sizes))
+        self.assertIn('Device image backup saved', self.logged(ctx))
+        self.assertFalse((self.root / 'dumps').exists())
+        rows = RecordsService(self.root).list()
+        self.assertEqual([(r['kind'], r['id'], r['verified'], r['serial']) for r in rows],
+                         [('image', folder.name, True, SERIAL)])
+        self.assertEqual(rows[0]['values']['Partitions'], str(len(self.image_sizes)))
+
+    def test_image_job_is_registered_read_only(self):
+        kinds = dump_module.job_kinds(self.service, mock.Mock())
+        self.assertEqual({k: v[1] for k, v in kinds.items()},
+                         {'records.dump': False, 'records.image': False, 'rescue.read': False})
+
+    def test_not_enough_disk_space_refuses_before_the_restart(self):
+        self.fake_tool(sizes=self.image_sizes)
+        usage = mock.Mock(free=1024)
+        with mock.patch.object(dump_module.shutil, 'disk_usage', return_value=usage):
+            with self.assertRaisesRegex(ValueError, 'Not enough free disk space for the device image'):
+                self.service.run(FakeCtx(), iode_device(), str(self.package), mode=dump_module.IMAGE)
+        self.assertFalse(self.adb.reboots())
+        self.assertFalse(list((self.root / 'images').glob('*')))
+
+
 class DumpJobTests(DumpTestBase):
+    def test_run_without_a_package_reads_with_the_built_in_files(self):
+        self.fake_tool()
+        # The real files, with small partition sizes so the fake tool need not write 230 MiB.
+        builtin = dict(spflash_dump.builtin_package(), partitions=dict(SIZES))
+        ctx = FakeCtx()
+        with mock.patch.object(spflash_dump, 'builtin_package', return_value=builtin):
+            result = self.service.run(ctx, iode_device())
+        self.assertIs(result['package_verified'], True)
+        manifest = json.loads((Path(result['path']) / 'manifest.json').read_bytes())
+        self.assertEqual(manifest['package'], {'path': None, 'name': spflash_dump.BUILTIN_NAME, 'builtin': True,
+                                               'sha256_verified': True})
+        config = (Path(result['path']) / 'spflash-config.xml').read_text()
+        self.assertIn(str(spflash_dump.BUILTIN_DIR / 'download_agent' / 'flash.xml'), config)
+        self.assertNotIn('not verified', self.logged(ctx))
+
     def test_dump_job_happy(self):
         tool = self.fake_tool()
         bus = EventBus()
@@ -643,6 +722,58 @@ class DumpJobTests(DumpTestBase):
         result = self.service.run(ctx, iode_device(), str(self.package))
         self.assertFalse(result['normal_confirmed'])
         self.assertIn(POWER_HINT, self.logged(ctx))
+
+
+class RescueReadTests(DumpTestBase):
+    """The read-only readback of a phone that does not start: no phone, no ADB, restarted by hand."""
+
+    def rescue(self, ctx=None, connected=()):
+        builtin = dict(spflash_dump.builtin_package(), partitions=dict(SIZES))
+        with mock.patch.object(spflash_dump, 'builtin_package', return_value=builtin):
+            return self.service.run_rescue(ctx or FakeCtx(), connected=list(connected))
+
+    def test_reads_by_hand_and_saves_a_verified_backup_under_a_name_from_the_mac(self):
+        tool, ctx = self.fake_tool(wait_reboot=False), FakeCtx()
+        result = self.rescue(ctx)
+        self.assertEqual(ctx.steps, list(dump_module.RESCUE_STEPS))
+        self.assertEqual(ctx.restart_flags, [True, False])
+        self.assertEqual(self.adb.calls, [])                       # nothing is asked over ADB
+        self.assertEqual(tool.events, ['started'])
+        self.assertEqual((result['serial'], result['known_phone']), ('RESCUE-D83EEF0000B3', False))
+        manifest = json.loads((Path(result['path']) / 'manifest.json').read_bytes())
+        self.assertEqual((manifest['serial'], manifest['profile'], manifest['rescue']), (result['serial'], 'unknown',
+                                                                                         {'known_phone': False}))
+        row = next(r for r in RecordsService(self.root).list() if r['id'] == result['record_id'])
+        self.assertEqual((row['kind'], row['serial'], row['verified']), ('dump', result['serial'], True))
+        self.assertIn('Nothing was written', self.logged(ctx))
+
+    def test_a_phone_backed_up_before_is_recognised_by_its_bluetooth_mac(self):
+        self.fake_tool()
+        earlier = self.service.run(FakeCtx(), iode_device(), str(self.package))
+        self.assertEqual(earlier['identity_check'], 'bt_mac_matched')
+        self.adb.rebooted.clear()
+        self.fake_tool(wait_reboot=False)
+        result = self.rescue()
+        self.assertEqual((result['serial'], result['known_phone']), (SERIAL, True))
+        self.decode.return_value = {'wifi_mac': MACS['wifi_mac'], 'bt_mac': 'D8:3E:EF:00:00:01'}
+        self.assertFalse(self.rescue()['known_phone'])          # another phone
+
+    def test_unreadable_macs_still_save_the_backup_under_a_name(self):
+        self.fake_tool(wait_reboot=False)
+        self.decode.side_effect = ValueError('no MAC record')
+        result = self.rescue()
+        self.assertIsNone(result['macs'])
+        self.assertRegex(result['serial'], r'^RESCUE-[0-9A-Z]{6,12}$')
+
+    def test_refusals_come_before_the_tool_starts(self):
+        tool = self.fake_tool(wait_reboot=False)
+        with self.assertRaisesRegex(ValueError, 'Unplug every other phone'):
+            self.rescue(connected=[iode_device(), ut_device()])
+        self.service = DumpService(self.root, adb_path=lambda: None, spflash_path=lambda: None, runner=self.adb)
+        with self.assertRaisesRegex(ValueError, 'SP Flash Tool not found'):
+            self.rescue()
+        self.assertFalse(tool.called)
+        self.assertEqual(RecordsService(self.root).list(), [])
 
 
 def wait_for(condition, seconds=2.0):

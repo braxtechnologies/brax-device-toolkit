@@ -219,6 +219,27 @@ class JobRunnerTests(unittest.TestCase):
         self.assertEqual(wait_finished(self.runner)['state'], 'cancelled')
         self.assertFalse(self.runner.cancel(job_id))
 
+    def test_a_write_cancelled_before_anything_was_written_leaves_no_lock(self):
+        def fn(ctx):
+            exc = JobCancelled()
+            exc.nothing_written = True
+            raise exc
+        self.runner.start('write', fn, mutating=True)
+        job = wait_finished(self.runner)
+        self.assertEqual(job['state'], 'cancelled')
+        self.assertFalse(job.get('recovery_required'))
+        self.assertTrue(job['nothing_written'])
+        self.assertIsNone(self.runner.recovery())
+
+    def test_a_write_cancelled_later_keeps_the_lock(self):
+        def fn(ctx):
+            raise JobCancelled()
+        self.runner.start('write', fn, mutating=True)
+        job = wait_finished(self.runner)
+        self.assertEqual(job['state'], 'cancelled')
+        self.assertTrue(job['recovery_required'])
+        self.assertIsNotNone(self.runner.recovery())
+
     def test_clear_recovery_refused_while_job_running(self):
         self.runner.start('write', lambda ctx: 1 / 0, mutating=True)
         wait_finished(self.runner)

@@ -513,10 +513,10 @@ def announce_pending(service, bus):
         return
     if pending['unreadable']:
         msg = (f'An identity write was not verified, and its saved details ({service.pending_name}) cannot be '
-               'read. Check the phone, then forget the unverified write on the Identity screen.')
+               'read. Check the phone, then forget the unverified write on the Write Identity screen.')
     else:
         msg = (f'The identity written to {pending["serial"]} was not verified after a restart. '
-               'Open Identity and run Restart & verify.')
+               'Open Write Identity and run Restart & verify.')
     bus.emit(activity_event(msg, 'warn'))
 
 

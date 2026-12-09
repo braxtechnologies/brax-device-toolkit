@@ -13,9 +13,14 @@
       "details": "Detects a BraX3 and whether it runs iodeOS or Ubuntu Touch. Any other OS or phone is shown as unsupported with the reason."
     },
     {
-      "name": "Identity backup, restore, write and verify (Ubuntu Touch, IMEI)",
-      "status": "available-linux-only",
-      "details": "Linux only: on Windows it is refused up front in this beta, because entering service mode there is not tested. Backs up records before any write, verifies readback and checks persistence after restart. When developer mode (ADB) is on, Ubuntu Touch restarts by itself to enter service mode once the screen is unlocked (holding Power works too); otherwise the app asks for a manual restart (hold Power until the phone turns off). Restart & verify and the check after a restore still ask for a manual restart, because the phone has just left service mode and is not back on ADB yet. Use identifiers assigned to the phone."
+      "name": "Device image backup",
+      "status": "available",
+      "details": "Read-only dump of every partition except user data (64 partitions, about 10.6 GiB, about 10-20 minutes) through SP Flash Tool v6, with the same tool, built-in files, restart rules and phone check as the factory partitions backup. Stored in <data folder>/images/<record>/ with owner-only permissions, a manifest and a sha256 per partition. Not read: user data, the preloader, the partition table and the reserved otp/flashinfo regions. Needs about 10.6 GiB of free disk space, which is checked before the phone restarts. Restoring a device image is not in this build. Not yet run on a phone."
+    },
+    {
+      "name": "Factory partitions backup",
+      "status": "available",
+      "details": "Read-only dump of proinfo, nvcfg, nvdata, nvram, protect1, protect2 and persist (about 241 MB / 230 MiB, about 1-2 minutes) through SP Flash Tool v6. Needs the tool (auto-detected on Linux in ~/Programs/*, ~/SP_Flash_Tool* or <data folder>/tools/*; on Windows in %USERPROFILE%\\Programs\\*, %USERPROFILE%\\SP_Flash_Tool*, %LOCALAPPDATA%\\Programs\\*, %USERPROFILE%\\Downloads\\SP_Flash_Tool* or <data folder>\\tools\\*; or set in Settings) and the MTK USB driver (Windows) or udev rules (Linux). iodeOS restarts into download mode automatically over ADB. When developer mode (ADB) is on, Ubuntu Touch restarts into download mode by itself once the screen is unlocked (holding Power works too); otherwise the app asks for a manual restart (hold Power until the phone turns off). SP Flash reads the first phone that enters download mode, so on Ubuntu Touch the backup is refused unless that phone is the only one connected; on iodeOS the Bluetooth MAC read over ADB before the restart must match the one in the dump, otherwise nothing is saved as a verified backup. Decodes the factory Wi-Fi and Bluetooth MAC from nvdata. The BraX3 download agent and partition table are built into the app and checksum-verified before each backup; an SP Flash package (*-spflash.zip; checksum-verified when a .sha256 or .md5 is beside it, otherwise used with a warning) can be chosen instead. The dump is never written back to a phone; it is stored in <data folder>/dumps/<record>/ with owner-only permissions, a manifest and a sha256 per partition. Verified on Linux with iodeOS 7.10; Windows is untested; the Ubuntu Touch dump is pending a hardware test."
     },
     {
       "name": "Identity backup over ADB (iodeOS)",
@@ -23,34 +28,64 @@
       "details": "Read-only; the phone does not restart. Reads the serial, IMEI SIM 1/2 and Bluetooth MAC through USB debugging on iodeOS 7.10 builds the app recognises."
     },
     {
+      "name": "Identity backup, restore, write and verify (Ubuntu Touch, IMEI)",
+      "status": "available-linux-only",
+      "details": "Linux only: on Windows it is refused up front in this beta, because entering service mode there is not tested. Backs up records before any write, verifies readback and checks persistence after restart. When developer mode (ADB) is on, Ubuntu Touch restarts by itself to enter service mode once the screen is unlocked (holding Power works too); otherwise the app asks for a manual restart (hold Power until the phone turns off). Restart & verify and the check after a restore still ask for a manual restart, because the phone has just left service mode and is not back on ADB yet. Use identifiers assigned to the phone."
+    },
+    {
       "name": "Identity restore and write (iodeOS)",
       "status": "not-supported",
       "details": "Not available: iodeOS has no service (META) mode."
     },
     {
-      "name": "Factory partitions backup",
-      "status": "available",
-      "details": "Read-only dump of proinfo, nvcfg, nvdata, nvram, protect1, protect2 and persist (about 241 MB / 230 MiB, about 1-2 minutes) through SP Flash Tool v6. Needs the tool (auto-detected on Linux in ~/Programs/*, ~/SP_Flash_Tool* or <data folder>/tools/*; on Windows in %USERPROFILE%\\Programs\\*, %USERPROFILE%\\SP_Flash_Tool*, %LOCALAPPDATA%\\Programs\\*, %USERPROFILE%\\Downloads\\SP_Flash_Tool* or <data folder>\\tools\\*; or set in Settings), the phone OS's SP Flash package (*-spflash.zip; checksum-verified when a .sha256 or .md5 is beside it, otherwise used with a warning) and the MTK USB driver (Windows) or udev rules (Linux). iodeOS restarts into download mode automatically over ADB. When developer mode (ADB) is on, Ubuntu Touch restarts into download mode by itself once the screen is unlocked (holding Power works too); otherwise the app asks for a manual restart (hold Power until the phone turns off). SP Flash reads the first phone that enters download mode, so on Ubuntu Touch the backup is refused unless that phone is the only one connected; on iodeOS the Bluetooth MAC read over ADB before the restart must match the one in the dump, otherwise nothing is saved as a verified backup. Decodes the factory Wi-Fi and Bluetooth MAC from nvdata. The dump is never written back to a phone; it is stored in <data folder>/dumps/<record>/ with owner-only permissions, a manifest and a sha256 per partition. Verified on Linux with iodeOS 7.10; Windows is untested; the Ubuntu Touch dump is pending a hardware test."
-    },
-    {
       "name": "Install OS",
-      "status": "not-in-this-build",
-      "details": "Planned for a later beta build."
+      "status": "available",
+      "details": "Installs an iodeOS or Ubuntu Touch SP Flash package (...-brax3-spflash.zip) with the vendor SP Flash Tool v6, from the Brax downloads page or a local file. The package must match its published sha256; a Brax minisign signature next to it is verified. One WRITE-PARTITIONS command with an explicit list: exactly the partitions the package's scatter marks for download (preloader included, slot A only), then a cold reset. Never written: proinfo, nvcfg, nvdata, nvram, protect1, protect2, persist, the security configuration and the partition table; a package listing one of them is refused. Required before an install: a verified factory partitions backup of this phone, only this phone connected, the phone in normal mode on slot A, battery at least 20 %. Same OS: Download only (WRITE-PARTITIONS), user data kept by default. Another OS (iodeOS <-> Ubuntu Touch): Firmware upgrade (FLASH-UPDATE), because the partition tables differ; user data is always erased and the tool keeps the partitions the scatter marks PROTECTED or BINREGION; a package that does not mark every factory partition that way is refused. The downloads list offers only the latest version of each OS. Installing a version older than the installed one is blocked, from the list and from a file (the installed version is read on iodeOS only). A package file the user chooses (Custom ROM) is always installed with a firmware upgrade and erases user data; it is refused when its scatter does not mark every factory partition as kept (iodeOS 7.9: nvdata). Writing an older iodeOS with download only (7.10 -> 7.9, tried once) left the phone in recovery with an error, so that path was removed. A custom ROM install was run once (the official iodeOS 7.10 file over 7.9: 25 partitions written, the phone started iodeOS 7.10 and its IMEIs matched the earlier identity backup). Typed confirmation (INSTALL); no cancel once writing has started; a failure during the write leaves the recovery lock. Record in <data folder>/installs/<record>/. Tried on Linux: Ubuntu Touch 0.9.8-beta with data erased, and iodeOS 7.10 over iodeOS 7.10 with data kept (first start confirmed over ADB). Firmware upgrade run in both directions on one phone on Linux (Ubuntu Touch -> iodeOS 7.10: started, IMEIs matched the earlier identity backup; iodeOS 7.10 -> Ubuntu Touch 0.9.8-beta: 25 partitions written, started, same IMEIs). Untested: Windows, manual restart into download mode."
     },
     {
-      "name": "PC Setup",
-      "status": "not-in-this-build",
-      "details": "Planned for a later beta build."
+      "name": "My data backup",
+      "status": "available",
+      "details": "Read-only, file-by-file copy over ADB; the phone does not restart. iodeOS: shared storage (/sdcard) without its Android folder, and the list of installed apps. Ubuntu Touch: Documents, Downloads, Music, Pictures and Videos of the phablet user and the list of installed click apps, when Developer mode makes the phone reachable over ADB. Every file the phone lists must be on the PC with the same size, otherwise nothing is saved as a verified backup. Stored in <data folder>/mydata/<record>/ with files/, files.json (size and sha256 of each file), apps.json and a manifest. App data, accounts, messages and settings are not copied. Restoring is not in this build. Tried on Linux with Ubuntu Touch; iodeOS and Windows are untested."
+    },
+    {
+      "name": "Toolkit updates",
+      "status": "available on Linux (AppImage); notice only elsewhere",
+      "details": "On start and every 6 hours the toolkit reads download.os-source.co/brax3/toolkit/ (nothing is sent). A newer version is downloaded, must carry a minisign signature of the Brax key (ID B7EBE6FEE2FD6BD0) whose trusted comment names exactly that toolkit version, and then replaces the AppImage file the toolkit was started from; the old file is kept in <data folder>/updates/. The new version is used from the next start (banner with Restart now). The file is not replaced while an operation runs. An older or unsigned package is never installed. Settings: Automatic / Off, Check now. A copy started from source, and Windows, only say that a newer version exists. Tried: the check against the real downloads page (no toolkit published yet), a real minisign signature, and replacing the file of a running AppImage. Not tried: a real published update end to end, and Restart now from a real package."
+    },
+    {
+      "name": "Setup",
+      "status": "available",
+      "details": "Checklist with a fix per row. Linux: ADB and fastboot, SP Flash Tool v6, udev rules for USB vendor 0e8d (also keep ModemManager off the phone), dialout group (optional). Windows: MediaTek USB driver 3.0.1504.0, ADB and fastboot, SP Flash Tool v6. Sources: Google platform-tools 37.0.3 from dl.google.com; SP Flash Tool (v6.2228 Linux, v6.2404 Windows) and the MediaTek driver from download.os-source.co/brax3/flash-tool/. Size and sha256 of every download are built into the app; Brax files must also carry a valid minisign signature of the Brax key (ID B7EBE6FEE2FD6BD0). Tools are unpacked into <data folder>/tools/<tool>/<version>/. Administrator rights per action: pkexec (udev rules, dialout), UAC (driver). Tried on Linux for downloads, checks and installs; the administrator fixes and Windows are untested. Rockchip tools are not included."
     },
     {
       "name": "Rescue",
-      "status": "not-in-this-build",
-      "details": "Planned for a later beta build."
+      "status": "available",
+      "details": "Symptom-first wizard. Checks Setup and the cable, shows the phone's mode, and routes a running phone to Write Identity, Install OS, Restore or Logs. For a phone that does not start: job rescue.read (read-only SP Flash readback of the factory partitions, phone restarted by hand, at most one phone connected) saves a verified factory partitions backup whose serial is that of an earlier backup with the same Bluetooth MAC, else RESCUE-<MAC>; then install.run with rescue=<serial>: firmware upgrade, data erased, manual restart, requires that backup, refused with another phone connected or when the package does not mark every factory partition as kept. Slot B phones may not be fixed (the package installs slot A). Not built: device image write-back, secure-boot/partition probe. Run on Linux on a healthy Ubuntu Touch phone (read recognised it by MAC; 25 partitions written). Untested: a phone that really does not start, Windows."
     },
     {
-      "name": "Logs bundle",
-      "status": "not-in-this-build",
-      "details": "Planned for a later beta build. Individual logs can be viewed in the Logs screen."
+      "name": "Restore: go back to a backup",
+      "status": "available",
+      "details": "Backups record the OS they were made on (os_label in each manifest or snapshot; older ones are labelled from their profile). Restore groups the selected phone's verified backups by OS. Guided way back: install that OS with Install OS, then copy the My data backup of that OS back over ADB (records.data_restore): only missing files are copied, nothing is overwritten or deleted, each backup file is checked against its sha256 first, and files are restored only onto the OS they were backed up on. Identity is not part of it. Writing a device image back is not in this build. The file restore was run on real phones on Linux with iodeOS and with Ubuntu Touch; untested on Windows."
+    },
+    {
+      "name": "Restore a device image (system)",
+      "status": "available",
+      "details": "Backup & Restore -> Restore -> 'Restore the device image' opens the review at once: no OS package and no download. Every partition an OS install writes comes from the backup (22 for iodéOS 7.10: boot, vendor_boot, super, vbmeta, modem, firmware); the partition table of the backup's OS and the first-stage loader are built into the app (assets/spflash/brax3/restore, pinned by sha256: the iodéOS 7.10 and Ubuntu Touch 0.9.8 scatter files, which give every partition the same address and size, and the preloader, the same file in both); the data partition gets 8 MiB of zeros, as the Ubuntu Touch package ships it, and the OS creates it on the first start. Always a firmware upgrade (FLASH-UPDATE) that erases the phone; SP Flash Tool keeps the factory partitions aside and puts them back; confirm word RESTORE. Works from any OS on the phone and with Rescue for a phone that does not start. Rules: only the phone the backup was made on; every backup image must fill its partition exactly; slot A only (read from the backup's misc image); an older build than the phone runs is blocked; every backup file is re-hashed before the tool starts. Signed images are cut to their real length (MediaTek header chain; vbmeta from its AVB header): the phone refuses a MediaTek-signed image sent with the partition's zero padding. Apps and settings do not come back: user data is in no backup; files come back with the My data restore. The package-based restore (review with a package path and backup) still works through the API. Checked on BraX320250600466 (2026-12-07): from Ubuntu Touch, with no package, the iodéOS 7.10 device image of 2026-12-04 was restored; the phone started by itself on build 130, slot A, verified boot green, modem up, a new encrypted data partition. Not checked: restoring an Ubuntu Touch device image (whether Ubuntu Touch creates its data partition from zeros, as its own package expects)."
+    },
+    {
+      "name": "Full backup and restore (Ubuntu Touch)",
+      "status": "experimental",
+      "details": "Built, not yet run on a phone. Backup (records.full): the phone's own tar packs everything in /userdata (apps, app data, settings, files; without cache and lost+found, and without the partition's free space) as root and streams it over ADB into fulldata/<record>/userdata.tar; saved only when tar finished and the archive reads back on the PC. Root is sudo with the phone's passcode, sent once on the command's standard input and never logged or saved. Restore (records.full_restore): same phone and same Ubuntu Touch build only, typed RESTORE plus the passcode; the archive is written back over /userdata and the phone restarts. Refused on iodéOS, which encrypts its data."
+    },
+    {
+      "name": "Restore the identity from a factory partitions backup (SP Flash Tool)",
+      "status": "refused",
+      "details": "Built and tested, then switched off (IDENTITY_RESTORE_WORKS in app/services/install.py): an identity plan holds only the seven factory partitions of a verified factory backup of the same phone, written with WRITE-PARTITIONS; it needs a factory backup under 24 hours old and warns when the MAC addresses differ. Tried on BraX320250600466 (2026-12-07): proinfo (unchanged) and nvcfg were written, then the download agent refused nvdata ('Security deny [nvdata] Signature(Entity) invalid'); after a restart the phone reported the same IMEI, serial and modem version. The review now refuses it before anything is written, and the Restore screen points to Write Identity (META mode, Ubuntu Touch) for the IMEIs, MAC addresses and serial."
+    },
+    {
+      "name": "Support bundle (device logs)",
+      "status": "available",
+      "details": "Read-only collection of the phone's logs over ADB into one zip in <data folder>/support/; the phone does not restart and nothing is uploaded. iodeOS: device info, logcat, the crash log (crash buffer, kernel log of the previous start, system crash entries) and optionally a full bugreport. Ubuntu Touch (Developer mode on): device info, the system journal and the journal of the previous start. The toolkit's own session is always included. The live kernel log (dmesg) is refused by both OS builds over ADB and is listed as not available; on iodeOS it is inside the bugreport. Without a phone that answers over ADB only what the toolkit detected and its session are collected. Items are reviewed and can be left out before saving; by default the serial number and IMEIs are masked except their last 4 characters, in every file including those inside the bugreport. MAC addresses, app names and network names are not masked. Tried on Linux with iodeOS and Ubuntu Touch; Windows is untested."
     }
   ],
   "limitations": [

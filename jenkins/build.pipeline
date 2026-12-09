@@ -1,0 +1,250 @@
+// Brax Device Toolkit: test, build the Linux package (AppImage), sign it and publish it to
+// download.os-source.co. Point the Jenkins job at this file with "Pipeline script from SCM".
+//
+// It follows the Ubuntu Touch OS job: the same agent, the minisign key that signs the OS packages
+// (brax_minisign_key, brax_minisign_key_pass) and the same upload (download-server-ssh).
+// The package is built inside the container of jenkins/Dockerfile (Debian 12, glibc 2.36), so it
+// starts on Debian 12, Ubuntu 24.04, Linux Mint 22 and newer, whatever the agent runs.
+// The Windows EXE is not built here: it needs a Windows agent.
+pipeline {
+    agent {
+        label 'sof1-131-jenkins-agent-build-dev-vm-5191'
+    }
+    parameters {
+        booleanParam(
+            name: 'PUBLISH_ARTIFACTS',
+            defaultValue: false,
+            description: 'Push the package to download.os-source.co. Off: it is only archived in Jenkins.'
+        )
+        string(
+            name: 'REMOTE_DIR',
+            defaultValue: 'brax3/toolkit',
+            description: 'Folder under the download root; the version is appended (brax3/toolkit/<version>/).'
+        )
+        booleanParam(
+            name: 'ALLOW_REPLACE',
+            defaultValue: false,
+            description: 'Allow publishing over a version that is already on the server.'
+        )
+    }
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        timestamps()
+        timeout(time: 60, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+    environment {
+        REMOTE_HOST = '192.168.51.51'
+        REMOTE_ROOT = '/opt/downloads/data'
+        DOWNLOAD_URL = 'https://download.os-source.co'
+    }
+    stages {
+        stage('Resolve Build Metadata') {
+            steps {
+                script {
+                    env.TOOLKIT_VERSION = sh(returnStdout: true, script: '''
+                        sed -n 's/^__version__ = "\\([0-9A-Za-z.]*\\)"$/\\1/p' brax_snwriter/__init__.py
+                    ''').trim()
+                    if (!(env.TOOLKIT_VERSION ==~ /[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.]*/)) {
+                        error "Cannot read the version from brax_snwriter/__init__.py"
+                    }
+                    if (!(params.REMOTE_DIR ==~ /[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*/) || params.REMOTE_DIR.contains('..')) {
+                        error "REMOTE_DIR must be a plain relative folder"
+                    }
+                    env.COMMIT = sh(returnStdout: true, script: 'git rev-parse --short=12 HEAD').trim()
+                    env.PACKAGE = "brax-device-toolkit-${env.TOOLKIT_VERSION}-linux-x86_64.AppImage"
+                    currentBuild.description = "${env.TOOLKIT_VERSION} · ${env.COMMIT}" +
+                                               (params.PUBLISH_ARTIFACTS ? ' · published' : '')
+                    echo "Version ${env.TOOLKIT_VERSION}, commit ${env.COMMIT}, package ${env.PACKAGE}"
+                }
+            }
+        }
+
+        stage('Verify System Dependencies') {
+            steps {
+                sh '''
+                    set -e
+                    missing=0
+                    for cmd in git curl docker minisign sshpass sha256sum tar; do
+                        if command -v "$cmd" >/dev/null 2>&1; then echo "✓ $cmd"; else echo "ERROR: $cmd is missing"; missing=1; fi
+                    done
+                    [ "$missing" = 0 ]
+                    sh -n linux/setup.sh
+                    sh -n linux/brax-device-toolkit
+                    sh -n linux/build-appimage.sh
+                '''
+            }
+        }
+
+        // The key is first needed after the build; a wrong key should stop the run before it.
+        stage('Verify Signing Key') {
+            steps {
+                withCredentials([
+                    file(credentialsId: 'brax_minisign_key', variable: 'BRAX_SIGN_KEY'),
+                    string(credentialsId: 'brax_minisign_key_pass', variable: 'BRAX_SIGN_KEY_PASS')
+                ]) {
+                    sh '''
+                        set -e
+                        T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+                        echo test > "$T/probe"
+                        if echo "$BRAX_SIGN_KEY_PASS" | minisign -S -H -s "$BRAX_SIGN_KEY" -m "$T/probe" -x "$T/probe.minisig" >/dev/null 2>&1; then
+                            echo "[INFO] brax_minisign_key: test signature made"
+                        else
+                            echo "[ERROR] brax_minisign_key / brax_minisign_key_pass cannot sign"; exit 1
+                        fi
+                        # The toolkit installs an update only when it is signed by the key built into it
+                        # (BRAX_KEY in brax_snwriter/app/services/pcsetup.py). Another key here would
+                        # publish a package that no installed toolkit accepts.
+                        APP_KEY=$(sed -n "s/^BRAX_KEY = '\\(.*\\)'$/\\1/p" brax_snwriter/app/services/pcsetup.py)
+                        [ -n "$APP_KEY" ] || { echo "[ERROR] cannot read BRAX_KEY from the source"; exit 1; }
+                        if minisign -V -P "$APP_KEY" -m "$T/probe" -x "$T/probe.minisig" >/dev/null 2>&1; then
+                            echo "[INFO] brax_minisign_key is the key the toolkit trusts"
+                        else
+                            echo "[ERROR] brax_minisign_key is not the key built into the toolkit"; exit 1
+                        fi
+                    '''
+                }
+            }
+        }
+
+        stage('Test and Build') {
+            steps {
+                // As the agent's user, so nothing in the workspace ends up owned by root.
+                sh '''
+                    set -e
+                    rm -rf dist
+                    docker build -t brax-toolkit-build:ci jenkins
+                    # USER: the agent's uid has no name inside the container.
+                    docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp/home -e USER=jenkins -e QT_QPA_PLATFORM=offscreen \
+                        -v "$WORKSPACE:/src" -w /src brax-toolkit-build:ci sh -euc '
+                            mkdir -p "$HOME"
+                            python3 -m venv /tmp/test-venv
+                            /tmp/test-venv/bin/python -m pip install --quiet --upgrade pip
+                            /tmp/test-venv/bin/python -m pip install --quiet -r requirements.txt
+                            /tmp/test-venv/bin/python -m unittest discover -s tests
+                            ./linux/build-appimage.sh dist
+                        '
+                '''
+            }
+        }
+
+        stage('Check the Package') {
+            steps {
+                sh '''
+                    set -e
+                    cd dist/release
+                    sha256sum -c SHA256SUMS.txt
+                    rm -rf squashfs-root
+                    ./BraxDeviceToolkit-x86_64.AppImage --appimage-extract >/dev/null
+                    for f in BraxDeviceToolkit AppRun \
+                             _internal/brax_snwriter/app/web/index.html \
+                             _internal/brax_snwriter/assets/spflash/brax3/MT6835_Android_scatter.xml \
+                             _internal/linux/70-brax3.rules _internal/capabilities.json \
+                             _internal/licenses/pyside6-qt-NOTICE.txt _internal/licenses/LGPL-3.0.txt \
+                             _internal/PySide6; do
+                        [ -e "squashfs-root/$f" ] || { echo "[ERROR] missing in the package: $f"; exit 1; }
+                    done
+                    if ls squashfs-root/_internal | grep -qi '^PyQt'; then
+                        echo "[ERROR] PyQt is in the package; only PySide6 (LGPL) may be bundled"; exit 1
+                    fi
+                    # Graphics and compiler runtime libraries must be the user's own (see build-appimage.sh).
+                    for lib in libstdc++.so.6 libgcc_s.so.1 libgbm.so.1 libX11.so.6 libX11-xcb.so.1 libxcb-glx.so.0 libGL.so.1 libEGL.so.1 libdrm.so.2; do
+                        [ ! -e "squashfs-root/_internal/$lib" ] || { echo "[ERROR] $lib must not be bundled"; exit 1; }
+                    done
+                    rm -rf squashfs-root
+                    echo "[INFO] package contents checked"
+                '''
+                // Start it without a display, in the build container: Python, Qt and the web engine must load.
+                sh '''
+                    set -e
+                    docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp/home -e USER=jenkins -e QT_QPA_PLATFORM=offscreen \
+                        -e QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu" \
+                        -v "$WORKSPACE/dist:/dist:ro" brax-toolkit-build:ci sh -euc '
+                            mkdir -p "$HOME"; cd /tmp
+                            /dist/release/BraxDeviceToolkit-x86_64.AppImage --appimage-extract >/dev/null
+                            set +e
+                            timeout 20 squashfs-root/AppRun --data-dir /tmp/data >/tmp/run.log 2>&1
+                            code=$?
+                            set -e
+                            cat /tmp/run.log
+                            [ "$code" = 124 ] || { echo "[ERROR] the package stopped by itself with status $code"; exit 1; }
+                            [ -d /tmp/data ] || { echo "[ERROR] the package did not create its data folder"; exit 1; }
+                        '
+                    echo "[INFO] the package starts"
+                '''
+            }
+        }
+
+        stage('Sign') {
+            steps {
+                withCredentials([
+                    file(credentialsId: 'brax_minisign_key', variable: 'BRAX_SIGN_KEY'),
+                    string(credentialsId: 'brax_minisign_key_pass', variable: 'BRAX_SIGN_KEY_PASS')
+                ]) {
+                    sh '''
+                        set -e
+                        rm -rf out && mkdir out
+                        cp dist/release/BraxDeviceToolkit-x86_64.AppImage "out/$PACKAGE"
+                        cd out
+                        echo "$BRAX_SIGN_KEY_PASS" | minisign -S -H -s "$BRAX_SIGN_KEY" -m "$PACKAGE" \
+                            -t "Brax Device Toolkit $TOOLKIT_VERSION ($COMMIT), signed by Brax Technologies" \
+                            -x "$PACKAGE.minisig"
+                        sha256sum "$PACKAGE" > "$PACKAGE.sha256"
+                        printf '%s\\n' "version=$TOOLKIT_VERSION" "commit=$COMMIT" "build=$BUILD_NUMBER" > VERSION
+                        ls -lh
+                    '''
+                }
+            }
+        }
+
+        stage('Publish') {
+            when { expression { params.PUBLISH_ARTIFACTS } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'download-server-ssh',
+                                                  usernameVariable: 'SSH_USER',
+                                                  passwordVariable: 'SSH_PASS')]) {
+                    sh '''
+                        set -e
+                        REMOTE_PATH="$REMOTE_ROOT/$REMOTE_DIR/$TOOLKIT_VERSION"
+                        export SSHPASS="$SSH_PASS"     # read by sshpass -e; never on a command line
+                        SSH="sshpass -e ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+                        if [ "$ALLOW_REPLACE" != "true" ] && $SSH "$SSH_USER@$REMOTE_HOST" "[ -e '$REMOTE_PATH/$PACKAGE' ]"; then
+                            echo "[ERROR] $PACKAGE is already published. Raise the version, or run with ALLOW_REPLACE."
+                            exit 1
+                        fi
+                        tar -cf toolkit-artifacts.tar -C out .
+                        sshpass -e scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                            toolkit-artifacts.tar "$SSH_USER@$REMOTE_HOST:/tmp/toolkit-artifacts-$BUILD_NUMBER.tar"
+                        $SSH "$SSH_USER@$REMOTE_HOST" "
+                            mkdir -p '$REMOTE_PATH' &&
+                            tar -xf /tmp/toolkit-artifacts-$BUILD_NUMBER.tar -C '$REMOTE_PATH' &&
+                            rm -f /tmp/toolkit-artifacts-$BUILD_NUMBER.tar &&
+                            ls -lh '$REMOTE_PATH'
+                        "
+                        rm -f toolkit-artifacts.tar
+                    '''
+                }
+                // What a user gets over https must be what was built.
+                sh '''
+                    set -e
+                    BASE="$DOWNLOAD_URL/$REMOTE_DIR/$TOOLKIT_VERSION"
+                    want=$(cut -d" " -f1 "out/$PACKAGE.sha256")
+                    got=$(curl -fsSL --retry 3 "$BASE/$PACKAGE.sha256" | cut -d" " -f1)
+                    [ "$want" = "$got" ] || { echo "[ERROR] the published checksum file differs"; exit 1; }
+                    got=$(curl -fsSL --retry 3 "$BASE/$PACKAGE" | sha256sum | cut -d" " -f1)
+                    [ "$want" = "$got" ] || { echo "[ERROR] the published package differs from the built one"; exit 1; }
+                    echo "[SUCCESS] published and checked: $BASE/$PACKAGE"
+                '''
+            }
+        }
+    }
+    post {
+        always {
+            archiveArtifacts artifacts: "out/${env.PACKAGE}, out/${env.PACKAGE}.minisig, out/${env.PACKAGE}.sha256, out/VERSION",
+                             allowEmptyArchive: true
+        }
+        failure {
+            sh 'df -h . | tail -1 || true'
+        }
+    }
+}

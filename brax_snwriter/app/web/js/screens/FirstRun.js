@@ -1,5 +1,5 @@
 // First run (Main.dc.html): a welcome page, then "Connect your phone" inside the app chrome.
-// Checking this PC is not part of this build; its step links to the PC Setup route instead.
+// The "Check this PC" step links to the Setup route.
 import { html } from '../html.js';
 import { Pill } from '../components/Pill.js';
 
@@ -10,7 +10,7 @@ export function Welcome({ onNext, onSkip }) {
         <span class="fr-brand">brax</span>
         <span class="eyebrow">— Device Toolkit</span>
         <h1 class="h1 fr-title">Your phone. Your tools.</h1>
-        <p class="lede">Back up and restore your BraX3's identity from this PC. Every write is backed up first, then read back and compared.</p>
+        <p class="lede">Back up your BraX3, install iodéOS or Ubuntu Touch, and rescue a phone that does not start, from this PC. Nothing is written before a verified backup exists.</p>
         <p class="sm t4" style="font-size: 13px">No account. No telemetry. Records stay on this PC under <span class="v">~/BraxDeviceToolkit/</span></p>
         <div class="row wrap" style="margin-top: 8px">
           <button type="button" class="btn primary" style="height: 48px; padding: 0 24px" onClick=${onNext}>Connect your phone</button>
@@ -20,7 +20,7 @@ export function Welcome({ onNext, onSkip }) {
       <div class="fr-r">
         <span class="cap" style="color: #B9BCC4">Three steps</span>
         ${[
-          ['1', 'Check this PC', 'Drivers, USB rules and tools. Coming in a later 0.1.0-beta build.'],
+          ['1', 'Check this PC', 'Setup checks the tools and USB access this PC needs, and installs what is missing.'],
           ['2', 'Connect your phone', 'Plug it in with a data cable. The toolkit works out which phone it is and what state it is in.'],
           ['3', 'Protect it', 'Take a first verified backup, so anything that goes wrong later can be put right.'],
         ].map(([n, title, text]) => html`

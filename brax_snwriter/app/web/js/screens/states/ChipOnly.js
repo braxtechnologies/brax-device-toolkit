@@ -1,5 +1,5 @@
 // Device seen only by its chip (S-ChipOnly: the Home "chip" view). The "Is this your BraX3?"
-// choice leads to Rescue, which is not in this build, so only the read-only probe is shown.
+// choice leads to Rescue; here only what the port reports is shown.
 import { html } from '../../html.js';
 import { Note } from '../../components/Note.js';
 import { RouteLink } from '../../components/RouteLink.js';
@@ -19,7 +19,8 @@ export function ChipOnly({ route = null, device }) {
         <span class="k">Written so far</span><span class="t1">Nothing</span>
       </dl>
     </div>
-    <${Note} tone="info" title="Rescue is coming in a later 0.1.0-beta build.">
-      If the phone does start, turn it on normally and leave the cable in${route ? `: ${route.label} needs it running` : ''}.<//>
-    <div class="row"><${RouteLink} to="logs" className="btn s">Open logs<//></div>`;
+    <${Note} tone="info" title="The phone does not start?">
+      Rescue reads it in this mode and leads you to a fix. If it does start, turn it on normally and leave the cable
+      in${route ? `: ${route.label} needs it running` : ''}.<//>
+    <div class="row"><${RouteLink} to="rescue" className="btn s primary">Open Rescue<//><${RouteLink} to="logs" className="btn s">Open logs<//></div>`;
 }

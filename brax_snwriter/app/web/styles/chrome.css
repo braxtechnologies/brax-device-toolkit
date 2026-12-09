@@ -5,6 +5,7 @@ html,body{margin:0;height:100%}
 
 /* persistent banner while the built-in mock answers (?mock preview, no phone connection) */
 .preview-banner{flex:none;padding:6px 16px;background:var(--warn-bg);color:var(--t1);font-family:var(--display);font-weight:600;font-size:12px;letter-spacing:.02em;border-bottom:1px solid var(--line)}
+.update-banner{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 16px;background:var(--ok-bg,var(--surface));color:var(--t1);font-size:13px;border-bottom:1px solid var(--line)}
 
 /* header and device panel (TopBar.dc.html) */
 .tb{position:relative;flex:none}
@@ -22,6 +23,10 @@ html,body{margin:0;height:100%}
 .tb-x.devs{height:22px;padding:0 8px;font-size:10px;align-self:flex-start;margin-top:2px}
 .tb-menu{position:absolute;top:84px;left:16px;width:320px;z-index:40;padding:6px;gap:2px;box-shadow:var(--sh3)}
 .phone.mini{width:22px;height:38px;border-radius:5px}
+/* the screen of a running phone shows its OS (img/: downscaled screenshots of a BraX3) */
+.phone.os-iodeos:not(.offp)::before{background:#0B0D12 url(../img/phone-iodeos.webp) center/cover no-repeat}
+.phone.os-ubuntu-touch:not(.offp)::before{background:#0B0D12 url(../img/phone-ubuntu-touch.webp) center/cover no-repeat}
+.phone.mini::before{inset:3px 2px 4px;border-radius:3px}
 
 /* task sidebar (SideNav.dc.html) */
 .sn{display:flex;flex-direction:column;gap:2px;padding:12px 10px;background:var(--surface);min-height:100%}
@@ -46,3 +51,8 @@ html,body{margin:0;height:100%}
 .bx h1.fr-title{font-size:40px;line-height:1.08;letter-spacing:-.02em}
 .fr-step{font-family:var(--display);font-weight:600;font-size:16px}
 @media (max-width:820px){.fr{grid-template-columns:minmax(0,1fr)}.fr-l,.fr-r{padding:32px 24px}}
+
+/* The page is a scrolling column. A block that clips its own corners (.card.pad0: overflow hidden) has
+   no minimum height in a flex column, so it was squeezed and cut when the page got taller than the
+   window (a list that fills in after loading). Blocks keep their height; the page scrolls instead. */
+.main > *{flex-shrink:0}

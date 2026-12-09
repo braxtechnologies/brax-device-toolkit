@@ -3,8 +3,10 @@
 import { render } from '../vendor/preact.mjs';
 import { useEffect, useState } from '../vendor/hooks.mjs';
 import { html } from './html.js';
+import { bridge } from './bridge.js';
+import { errorText } from './format.js';
 import { findRoute, DEFAULT_ROUTE } from './routes.js';
-import { finishFirstRun, loadState, selectDevice, setRoute, setTheme, useStore } from './store.js';
+import { deviceLock, finishFirstRun, loadState, selectDevice, setRoute, setTheme, useStore } from './store.js';
 import { taskState } from './deviceState.js';
 import { TopBar } from './components/TopBar.js';
 import { SideNav } from './components/SideNav.js';
@@ -14,6 +16,9 @@ import { Home } from './screens/Home.js';
 import { Logs } from './screens/Logs.js';
 import { Settings } from './screens/Settings.js';
 import { Unavailable } from './screens/Unavailable.js';
+import { Rescue } from './screens/Rescue.js';
+import { PCSetup } from './screens/PCSetup.js';
+import { Install } from './screens/Install.js';
 import { Backup } from './screens/Backup.js';
 import { Identity } from './screens/Identity.js';
 import { NoDevice } from './screens/states/NoDevice.js';
@@ -28,6 +33,9 @@ const SCREENS = {
   'Logs.js': Logs,
   'Settings.js': Settings,
   'Unavailable.js': Unavailable,
+  'Rescue.js': Rescue,
+  'PCSetup.js': PCSetup,
+  'Install.js': Install,
   'Backup.js': Backup,
   'Identity.js': Identity,
   'states/Recovery.js': Recovery,
@@ -43,6 +51,19 @@ const STATE_SCREENS = {
 
 function PreviewBanner() {
   return html`<div class="preview-banner" role="status">Preview — no phone connection. Everything here is simulated.</div>`;
+}
+
+// Shown on every screen once a new version has been put in place by itself.
+function UpdateBanner({ update, job }) {
+  const [error, setError] = useState(null);
+  if (!update || update.status !== 'installed') return null;
+  const busy = job && job.state === 'running';
+  const restart = () => bridge.call('update_restart').catch((e) => setError(errorText(e)));
+  return html`
+    <div class="update-banner" role="status">
+      <span>${error || update.message}</span>
+      <button type="button" class=${`btn s ${busy ? 'off' : ''}`} disabled=${busy} onClick=${restart}>Restart now</button>
+    </div>`;
 }
 
 function NoBackend({ dark }) {
@@ -89,8 +110,9 @@ function App() {
   return html`
     <div class=${`bx app ${dark ? 'dark' : ''}`}>
       ${banner}
+      <${UpdateBanner} update=${s.update} job=${s.job} />
       <${TopBar} app=${s.app} device=${s.device} devices=${s.devices}
-        onToggleTheme=${() => setTheme(dark ? 'light' : 'dark')} onSelectDevice=${selectDevice} />
+        onToggleTheme=${() => setTheme(dark ? 'light' : 'dark')} onSelectDevice=${selectDevice} deviceLock=${deviceLock(s)} />
       <div class="body">
         <div class="side-slot"><${SideNav} route=${route.id} locked=${!!s.recovery}
           onNavigate=${firstRun ? leaveFirstRun : setRoute} /></div>

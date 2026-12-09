@@ -215,13 +215,13 @@ class RestorePlanTests(RecordsTestBase):
 
     def test_plan_refused_on_iodeos(self):
         record = self.save('20261101T100000Z-aaaaaaaaaaaa', snapshot())
-        with self.assertRaisesRegex(ValueError, '^Restore is not available on iodéOS: it has no service mode.$'):
+        with self.assertRaisesRegex(ValueError, '^Identity restore is not available on iodéOS: it writes the IMEIs through service mode'):
             self.service.restore_plan(record, iode_device(), False)
 
     def test_restore_plan_refuses_adb_snapshot(self):
         record = self.save('20261101T100000Z-aaaaaaaaaaaa', adb_snapshot(SERIAL))
         for device in (ut_device(), iode_device()):
-            with self.assertRaisesRegex(ValueError, '^Restore is not available on iodéOS: it has no service mode.$'):
+            with self.assertRaisesRegex(ValueError, '^Identity restore is not available on iodéOS: it writes the IMEIs through service mode'):
                 self.service.restore_plan(record, device, False)
 
 
@@ -286,6 +286,17 @@ class EngineFakes:
         self.writes.append((serial, list(imeis), Path(directory), initialize_blank))
         Path(directory).mkdir(parents=True)
         return {'status': 'assigned_values_written_and_read_back'}
+
+
+class MadeOnTests(unittest.TestCase):
+    """Every backup says which OS it was made on, so a phone can have backups of several."""
+
+    def test_label_from_the_saved_label_or_the_profile(self):
+        from brax_snwriter.app.services.records import made_on
+        self.assertEqual(made_on({'profile': 'iodeos', 'os_label': 'iodéOS 7.10'}), {'os': 'iodeos', 'os_label': 'iodéOS 7.10'})
+        self.assertEqual(made_on({'profile': 'ubuntu-touch'}), {'os': 'ubuntu-touch', 'os_label': 'Ubuntu Touch'})
+        self.assertEqual(made_on({'profile': 'something'}), {'os': None, 'os_label': None})
+        self.assertEqual(made_on(None), {'os': None, 'os_label': None})
 
 
 class BackupTests(RecordsTestBase):
@@ -353,7 +364,7 @@ class BackupTests(RecordsTestBase):
 
     def test_restore_refused_on_iodeos_even_with_a_plan(self):
         plan = {'needs_legal_ack': False, 'device': iode_device(), 'restore': [{'field': 'imei1', 'value': IMEI1}]}
-        with self.assertRaisesRegex(NothingWritten, 'no service mode'):
+        with self.assertRaisesRegex(NothingWritten, 'which iodéOS does not have'):
             self.service.restore(FakeCtx(), plan, False)
 
     def test_backup_refused_on_unsupported_device(self):
@@ -533,6 +544,29 @@ class MetaHelperTests(unittest.TestCase):
         self.assertEqual(boot.call_args.kwargs['timeout'], meta.META_WINDOW)
         self.assertAlmostEqual(ctx.deadlines[0], time.time() + meta.META_WINDOW, delta=5)
         self.assertIsNone(ctx.deadlines[1])
+
+    def test_cancel_while_waiting_for_the_restart_ends_the_job_as_cancelled(self):
+        from brax_snwriter.app.jobs import JobCancelled
+        from brax_snwriter.device_connection import WaitCancelled
+        ctx = FakeCtx()
+
+        def waiting(serial, location, *, cancelled, **kwargs):
+            self.assertFalse(cancelled())
+            ctx.cancelled = True
+            self.assertTrue(cancelled())      # the wait is told about the Cancel button
+            raise WaitCancelled()
+
+        with mock.patch.object(meta, 'boot_meta_from_preloader', side_effect=waiting):
+            with self.assertRaises(JobCancelled):
+                meta.enter_meta(ctx, ut_device(), profiles.UBUNTU_TOUCH, None)
+        self.assertEqual(ctx.restart_flags, [True, False])
+
+    def test_cancel_before_the_first_write_leaves_no_recovery_lock(self):
+        from brax_snwriter.app.jobs import JobCancelled
+        with self.assertRaises(JobCancelled) as caught:
+            with meta.nothing_written_on_error():
+                raise JobCancelled()
+        self.assertTrue(caught.exception.nothing_written)
 
     def test_enter_meta_without_adb_clears_restart_wait_on_timeout(self):
         ctx = FakeCtx()

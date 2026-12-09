@@ -169,8 +169,10 @@ class JobRunner:
             result = fn(ctx) or {}
         except NothingWritten as exc:
             state, error, nothing_written = 'failed', _message(exc), True
-        except JobCancelled:
-            state, keep_marker = 'cancelled', mutating
+        except JobCancelled as exc:
+            # nothing_written: cancelled before the first phone write (meta.nothing_written_on_error), so no lock.
+            nothing_written = bool(getattr(exc, 'nothing_written', False))
+            state, keep_marker = 'cancelled', mutating and not nothing_written
         except Exception as exc:  # noqa: BLE001 - any failure of a job must reach the UI
             state, error, keep_marker = 'failed', _message(exc), mutating
         with self._lock:

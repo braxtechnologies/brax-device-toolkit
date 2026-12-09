@@ -36,7 +36,8 @@ BACKUP_STEPS = ('Enter service mode', 'Read identity', 'Save backup', 'Back to n
 RESTORE_STEPS = ('Enter service mode', 'Write & read back', 'Restart & verify', 'Back to normal')
 ADB_BACKUP_STEPS = ('Read identity', 'Save backup')
 ADB_OPERATIONS = ['imei', 'serial', 'bt_mac']
-IODEOS_RESTORE_REFUSAL = 'Restore is not available on iodéOS: it has no service mode.'
+IODEOS_RESTORE_REFUSAL = ('Identity restore is not available on iodéOS: it writes the IMEIs through service mode, '
+                          'which iodéOS does not have.')
 
 
 def mask_imei(value):
@@ -180,8 +181,47 @@ def _dump_summary(manifest):
             'Partitions': str(len(partitions))}
 
 
+def _image_summary(manifest):
+    partitions = manifest.get('partitions') if isinstance(manifest.get('partitions'), dict) else {}
+    size = sum(p.get('size', 0) for p in partitions.values() if isinstance(p, dict))
+    return {'Partitions': str(len(partitions)), 'Size': f'{size / 2**30:.1f} GiB'}
+
+
+def _data_summary(manifest):
+    size = manifest.get('bytes') if isinstance(manifest.get('bytes'), int) else 0
+    apps = manifest.get('apps')
+    return {'Files': str(manifest.get('files', 0)), 'Size': f'{size / 2**20:.1f} MiB',
+            'Apps listed': '(not read)' if apps is None else str(apps)}
+
+
+def _full_summary(manifest):
+    size = manifest.get('bytes') if isinstance(manifest.get('bytes'), int) else 0
+    return {'Files': str(manifest.get('files', 0)), 'Size': f'{size / 2**30:.2f} GiB',
+            **({'Build': manifest['build']} if isinstance(manifest.get('build'), str) else {})}
+
+
+# Record kinds saved with a manifest.json and manifest.sha256: (folder in the data root, kind, summary).
+_MANIFEST_KINDS = (('dumps', 'dump', _dump_summary), ('images', 'image', _image_summary),
+                   ('mydata', 'data', _data_summary), ('fulldata', 'full', _full_summary))
+
+
 def snapshot_summary(snapshot):
     return {label: value or '(empty)' for _, _, label, value in _fields(snapshot)}
+
+
+OS_LABELS = {'iodeos': 'iodéOS', 'ubuntu-touch': 'Ubuntu Touch'}
+
+
+def made_on(saved):
+    """{'os', 'os_label'}: the OS a backup was made on, from what its manifest or snapshot recorded.
+
+    os_label is the label the phone had then (with its version, when the backup saved it); older
+    backups only recorded the profile, which still names the OS.
+    """
+    saved = saved if isinstance(saved, dict) else {}
+    family = saved.get('profile') if saved.get('profile') in OS_LABELS else None
+    label = saved.get('os_label') if isinstance(saved.get('os_label'), str) and saved.get('os_label') else None
+    return {'os': family, 'os_label': label or OS_LABELS.get(family)}
 
 
 class RecordsService:
@@ -203,13 +243,16 @@ class RecordsService:
             snapshot, verified = self._read(folder)
             found.append({'id': folder.name, 'kind': 'identity', 'serial': (snapshot or {}).get('serial'),
                           'created': _created(folder.name, payload_path), 'verified': verified,
-                          'path': str(folder), 'values': snapshot_summary(snapshot) if snapshot else {}})
-        for manifest_path in (self._root / 'dumps').glob('*/manifest.json'):
-            folder = manifest_path.parent
-            manifest, verified = _read_checked(manifest_path, folder / 'manifest.sha256')
-            found.append({'id': folder.name, 'kind': 'dump', 'serial': (manifest or {}).get('serial'),
-                          'created': _created(folder.name, manifest_path), 'verified': verified,
-                          'path': str(folder), 'values': _dump_summary(manifest) if manifest else {}})
+                          'path': str(folder), 'values': snapshot_summary(snapshot) if snapshot else {},
+                          **made_on(snapshot)})
+        for name, kind, summary in _MANIFEST_KINDS:
+            for manifest_path in (self._root / name).glob('*/manifest.json'):
+                folder = manifest_path.parent
+                manifest, verified = _read_checked(manifest_path, folder / 'manifest.sha256')
+                found.append({'id': folder.name, 'kind': kind, 'serial': (manifest or {}).get('serial'),
+                              'created': _created(folder.name, manifest_path), 'verified': verified,
+                              'path': str(folder), 'values': summary(manifest) if manifest else {},
+                              **made_on(manifest)})
         return sorted(found, key=lambda r: (r['created'], r['id']), reverse=True)
 
     def latest_identity(self, serial):
@@ -253,7 +296,7 @@ class RecordsService:
     def _backup_adb(self, ctx, device, profile, serial):
         adb = self._adb_path()
         if not adb:
-            raise ValueError('ADB was not found. Set it up on the PC Setup screen first.')
+            raise ValueError('ADB was not found. Set it up on the Setup screen first.')
         ctx.step(ADB_BACKUP_STEPS[0])
         read = adb_identity.read_identity(adb, serial)
         ctx.log({'msg': f'Identity read over ADB: IMEI SIM 1 {mask_imei(read["imei1"])}, '
@@ -264,6 +307,8 @@ class RecordsService:
         snapshot = {'serial': read['serial'], 'fingerprint': read['fingerprint'], 'profile': profile.name,
                     'source': 'adb',
                     'values': {'imei1': read['imei1'], 'imei2': read['imei2'], 'bt_mac': read['bt_mac']}}
+        if device.get('os_label'):
+            snapshot['os_label'] = device['os_label']     # which OS the backup was made on, as shown then
         ctx.step(ADB_BACKUP_STEPS[1])
         folder = Path(save_snapshot(snapshot, new_record_path(self._snapshots)))
         ctx.log({'msg': f'Identity backup saved: {folder}', 'level': 'ok'})

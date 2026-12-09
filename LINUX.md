@@ -6,8 +6,10 @@ the same safety checks. iodéOS and Ubuntu Touch are detected; identity backup,
 restore, write and verify are available on Ubuntu Touch (IMEI). On iodéOS the
 identity backup is read-only over ADB; restore and write are not available there,
 because iodéOS has no service (META) mode. The factory partitions backup (a
-read-only dump through SP Flash Tool v6) was verified on Linux with iodéOS 7.10. Install OS, PC Setup, Rescue and the Logs bundle come in
-later beta builds. This page covers setup and what's different on Linux.
+read-only dump through SP Flash Tool v6) was verified on Linux with iodéOS 7.10. Install OS (an iodéOS or Ubuntu Touch SP Flash package written
+through SP Flash Tool v6) was tried on Linux on December 4, 2026: Ubuntu Touch 0.9.8-beta with data erased, and
+iodéOS 7.10 over iodéOS 7.10 with data kept. Rescue (read a phone that does not start in download mode, then reinstall its OS with a firmware upgrade) was run on Linux on December 7, 2026 on a healthy Ubuntu Touch phone restarted at the prompt; the same day a Rescue read identified a phone that really did not start (BraX320250600466, stuck after a stopped write) and the restore below brought it back. Restore a device image (Backup & Restore → Restore: every system partition from your device image, the partition table and first-stage loader built into the app, no OS package) was run on Linux on December 7, 2026: from Ubuntu Touch back to an iodéOS 7.10 image, which started by itself. The Setup screen checks ADB & fastboot, SP Flash Tool and the udev rules and can install
+each of them. This page covers setup and what's different on Linux.
 
 **Status:** Linux support is new. On November 18, 2026, these steps passed on a
 BraX3 running BaseOS 1.0 (Android 16), connected to a Linux Mint 22.3 PC at USB 2
@@ -56,7 +58,52 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 .venv/bin/python repair_app.py   # or ./linux/brax-device-toolkit
 ```
 
+To run `adb` and `fastboot` in a terminal, use the Fix of "ADB & fastboot in the terminal (bash)" on the
+Setup screen. It adds the platform-tools folder the app installed to `PATH` in `~/.bashrc`, between
+`# >>> Brax Device Toolkit: adb and fastboot >>>` and `# <<< Brax Device Toolkit <<<`. A second Fix
+replaces that block; delete the block to undo it. Open a new terminal afterwards. Only bash reads it:
+for zsh or fish, add the same folder to your shell's own file.
+
 Replug the phone after installing the rules.
+
+## Building the Linux package (AppImage)
+
+`linux/build-appimage.sh` builds `dist/release/BraxDeviceToolkit-x86_64.AppImage` and its
+`SHA256SUMS.txt`. It creates its own build environment under `dist/`, bundles Python, the
+toolkit and PySide6 (Qt, LGPL v3) with PyInstaller, and wraps the folder with appimagetool
+1.9.0, which it downloads from the AppImage project and checks against a pinned SHA-256.
+SP Flash Tool, platform-tools and OS images are not bundled; the Setup screen installs them.
+The udev rules are inside the package and are installed from the Setup screen.
+
+Built on December 7, 2026 on Linux Mint 22 (about 190 MB). Started from the package without a visible window: the interface loaded from inside the bundle and the Setup check answered through the bridge. Not yet used with a phone, nor started on another PC or distribution.
+
+### Updates
+
+A toolkit started from the AppImage updates itself. When it starts, and every 6 hours while it is
+open, it reads `https://download.os-source.co/brax3/toolkit/`; nothing is sent. A newer version is
+downloaded, checked against the Brax minisign key built into the app (the signature must name exactly
+that toolkit version) and put in place of the AppImage file. The new version is used from the next
+start; a banner offers "Restart now". The file is never replaced while an operation on a phone runs,
+and the previous package is kept in `~/BraxDeviceToolkit/updates/`. Settings has "Automatic / Off" and
+"Check now". A copy started from source with `./linux/brax-device-toolkit` only reports that a newer
+version exists.
+
+For this to work the AppImage must be in a folder you can write to (not `/opt` or `/usr`).
+
+### Jenkins
+
+`jenkins/build.pipeline` is the pipeline for a Jenkins job ("Pipeline script from SCM"). It runs
+the tests and `linux/build-appimage.sh` inside the container of `jenkins/Dockerfile` (Debian 12, so
+the package starts on Debian 12, Ubuntu 24.04, Linux Mint 22 and newer), checks what is in the package, signs it with the Brax minisign key
+(`brax_minisign_key`, `brax_minisign_key_pass`) and, only when `PUBLISH_ARTIFACTS` is ticked,
+uploads it with `download-server-ssh` to `brax3/toolkit/<version>/` on download.os-source.co and
+compares what the server then serves with what was built. A version that is already published is
+not replaced unless `ALLOW_REPLACE` is ticked. Before building, the pipeline checks that the Jenkins
+signing key is the one built into the toolkit: installed toolkits accept an update from no other key.
+
+The pipeline has not been run in Jenkins yet. Its test, build, check and sign steps were run by hand
+on December 7, 2026 in the same container (signing with a throwaway key), and the package built
+there started on Linux Mint 22. The upload step has not been tried.
 
 ## SP Flash Tool setup
 
@@ -67,9 +114,10 @@ read-only and the dump is never written back to a phone.
 1. Extract the Linux v6 build as a whole folder. The app finds it automatically in
    `~/Programs/*`, `~/SP_Flash_Tool*` or `<data folder>/tools/*` (the data folder is
    `~/BraxDeviceToolkit`). Elsewhere, set its folder in Settings.
-2. Keep the phone OS's SP Flash package (`*-spflash.zip`) at hand. If a `.sha256` or
-   `.md5` file sits next to it, the app verifies it; otherwise it uses the package
-   with a warning.
+2. No OS package is needed: the BraX3 download agent and partition table are built into
+   the app. You can still choose an SP Flash package (`*-spflash.zip`) instead. If a
+   `.sha256` or `.md5` file sits next to it, the app verifies it; otherwise it uses the
+   package with a warning.
 3. Install the udev rules (`linux/70-brax3.rules`, see Setup) so the download-mode
    port is accessible, and replug the phone.
 
@@ -86,6 +134,15 @@ the restart must match the one in the dump, otherwise nothing is saved as a veri
 backup. The dump is
 saved in `~/BraxDeviceToolkit/dumps/<record>/` (owner-only permissions) with a
 manifest and a sha256 per partition.
+
+The device image backup reads every partition except user data the same way (64
+partitions, about 10.6 GiB, about 10-20 minutes) into `~/BraxDeviceToolkit/images/<record>/`.
+The My data backup needs no SP Flash Tool: it copies your files over ADB into
+`~/BraxDeviceToolkit/mydata/<record>/`; on Ubuntu Touch turn on Developer mode first.
+
+The support bundle (Logs & Support → Device logs) also reads over ADB only: it saves the
+phone's logs as one zip in `~/BraxDeviceToolkit/support/` after you review them. Nothing
+is uploaded.
 
 ## Differences from Windows
 

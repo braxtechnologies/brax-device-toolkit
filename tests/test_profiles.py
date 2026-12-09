@@ -106,6 +106,35 @@ class UbuntuTouchConnectionTests(unittest.TestCase):
             self.enter(meta_location='3-4:1.1')
         self.assertEqual(self.opened, ['/dev/ttyACM0'])  # preloader only
 
+    def test_waiting_for_the_restart_stops_when_cancelled(self):
+        from brax_snwriter.device_connection import WaitCancelled
+        ports = MagicMock()
+        ports.comports.return_value = []
+        asked = []
+        with fake_pyserial(ports), patch('brax_snwriter.device_connection.open_serial') as opened, \
+                patch('brax_snwriter.device_connection.time.sleep'), self.assertRaises(WaitCancelled):
+            boot_meta_from_preloader(SERIAL, '3-4', timeout=30, cancelled=lambda: asked.append(1) or len(asked) > 3)
+        opened.assert_not_called()        # nothing was sent to the phone
+
+    def test_a_cancel_after_the_phone_answered_does_not_abandon_it(self):
+        # Once the preloader was told to enter service mode the entry is finished, so the phone is in a known state.
+        ports = MagicMock()
+        pre = SimpleNamespace(vid=0x0e8d, pid=0x2000, location='3-4:1.0', device='/dev/ttyACM0')
+        ap = SimpleNamespace(vid=0x0e8d, pid=0x200e, location='3-4:1.0', device='/dev/ttyACM0')
+        ports.comports.side_effect = [[], [pre], [], [ap]] + [[ap]] * 50
+        state = {'answered': False}
+        def report(event):
+            if event.get('state') == 'preloader_acknowledged':
+                state['answered'] = True
+        with fake_pyserial(ports), patch('brax_snwriter.device_connection.open_serial'), \
+                patch('brax_snwriter.device_connection.enter_meta', return_value=['READY']), \
+                patch('brax_snwriter.device_connection.MetaSession') as session, \
+                patch('brax_snwriter.device_connection.time.sleep'):
+            session.return_value.property.side_effect = [SERIAL, UT.fingerprint]
+            result = boot_meta_from_preloader(SERIAL, '3-4', timeout=30, report=report,
+                                              cancelled=lambda: state['answered'])
+        self.assertEqual(result['state'], 'meta_verified')
+
     def test_entry_refuses_port_that_already_has_an_endpoint(self):
         ports = MagicMock()
         ports.comports.return_value = [SimpleNamespace(vid=0x0e8d, pid=0x200e, location='3-4:1.0', device='/dev/ttyACM0')]

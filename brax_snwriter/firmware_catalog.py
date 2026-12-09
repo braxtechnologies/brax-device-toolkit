@@ -50,7 +50,7 @@ def catalog(reader=fetch):
         if count>100: raise ValueError('Catalog traversal limit reached')
         for row in parse_index(reader(url)):
             child=url+quote(row['name'])
-            if row['path_type']=='Dir' and depth<4 and row['name'] not in ('flash-tool','ota'):
+            if row['path_type']=='Dir' and depth<4 and row['name'] not in ('flash-tool','ota','toolkit'):
                 queue.append((child+'/',depth+1))
             elif row['path_type']=='File': files.append(dict(row,url=child))
     urls={r['url'] for r in files};result=[]

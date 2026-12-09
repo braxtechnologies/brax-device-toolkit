@@ -1,3 +1,4 @@
+import json
 import tempfile
 import time
 import unittest
@@ -176,7 +177,7 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(latest['values']['Bluetooth MAC'], 'D8:3E:EF:00:00:B3')
         with self.assertRaises(ApiError) as ctx:
             self.api.records_restore_plan(latest['id'], False)
-        self.assertIn('Restore is not available on iodéOS', ctx.exception.message)
+        self.assertIn('Identity restore is not available on iodéOS', ctx.exception.message)
 
     def test_mock_records_backup_and_restore(self):
         self.api.select_device('BX3TEST000000002')
@@ -392,8 +393,11 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(len(support['partitions']), 7)
         info = self.api.dump_inspect_package('/home/user/Downloads/iode-7.10-brax3-spflash.zip')
         self.assertEqual((info['package_verified'], len(info['partitions'])), (False, 7))
+        for builtin in (self.api.dump_inspect_package(), self.api.dump_inspect_package('')):
+            self.assertEqual((builtin['builtin'], builtin['path'], builtin['package_verified'],
+                              len(builtin['partitions'])), (True, None, True, 7))
         with self.assertRaises(ApiError) as ctx:
-            self.api.dump_inspect_package('')
+            self.api.dump_inspect_package(7)
         self.assertEqual(ctx.exception.code, 'package_refused')
         with self.assertRaises(ApiError) as ctx:
             Api(Services(), self.bus, self.root).dump_support()
@@ -487,8 +491,363 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(public, {'get_state', 'set_theme', 'select_device', 'start_job', 'cancel_job', 'clear_recovery',
                                   'identity_status', 'identity_review', 'identity_discard', 'identity_forget_unverified', 'records_list',
                                   'records_restore_plan', 'records_support', 'open_folder', 'activity',
-                                  'update_settings', 'latest_identity', 'dump_support', 'dump_inspect_package',
-                                  'pick_package'})
+                                  'update_settings', 'latest_identity', 'dump_support', 'dump_inspect_package', 'data_support',
+                                  'pcsetup_check', 'support_plan', 'support_pending', 'support_save', 'support_discard', 'open_support',
+                                  'pick_package', 'install_catalog', 'install_review', 'identity_restore_review', 'restore_points', 'data_restore_plan', 'full_support', 'full_restore_plan',
+                                  'rescue_state', 'update_state', 'update_check', 'update_restart'})
+
+
+class PcSetupApiTests(unittest.TestCase):
+    """Setup through the Api, with the simulated PC."""
+
+    def test_check_fix_check(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bus = EventBus()
+        api = Api(mock.build_services(bus, Path(tmp.name), step_seconds=0.01, scenario='normal'), bus, Path(tmp.name))
+        before = api.pcsetup_check()
+        self.assertEqual([r['id'] for r in before['rows'] if r['fixable']], ['spflash', 'udev', 'shell'])
+        self.assertFalse(before['all_ok'])
+        api.start_job('pcsetup.fix', {'ids': ['spflash', 'udev']})
+        for _ in range(500):
+            job = api.get_state()['job']
+            if job['state'] != 'running':
+                break
+            time.sleep(0.01)
+        self.assertEqual((job['state'], job['result']['failed']), ('done', {}))
+        after = api.pcsetup_check()
+        self.assertTrue(after['all_ok'])  # the terminal PATH row is optional
+        self.assertEqual(after['rows'][-1]['status'], 'optional')
+        self.assertIsNone(api.get_state()['recovery'])
+
+
+class InstallApiTests(unittest.TestCase):
+    """Install OS through the Api, with the simulated phone and catalog."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bus = EventBus()
+        self.api = Api(mock.build_services(bus, Path(tmp.name), step_seconds=0.01, scenario='normal'), bus, Path(tmp.name))
+
+    def job(self, kind, params):
+        self.api.start_job(kind, params)
+        for _ in range(1000):
+            job = self.api.get_state()['job']
+            if job['state'] != 'running':
+                return job
+            time.sleep(0.01)
+        self.fail(f'{kind} did not finish')
+
+    def test_download_check_review_and_the_backup_gate(self):
+        listed = self.api.install_catalog()
+        self.assertTrue(listed and all(r['path'] is None for r in listed))
+        row = next(r for r in listed if r['family'] == 'iodeos')
+        done = self.job('install.download', {'name': row['name']})
+        self.assertEqual(done['state'], 'done', done['error'])
+        path = done['result']['path']
+        self.assertEqual(next(r for r in self.api.install_catalog() if r['name'] == row['name'])['path'], path)
+        with self.assertRaises(ApiError):
+            self.api.install_review(path)            # not checked yet
+        self.assertEqual(self.job('install.prepare', {'path': path, 'official': True})['state'], 'done')
+        review = self.api.install_review(path)
+        self.assertEqual(review['confirm_word'], 'INSTALL')
+        self.assertFalse(review['data']['must_wipe'])
+        self.assertNotIn('userdata', review['writes'])
+        self.assertIn('userdata', self.api.install_review(path, True)['writes'])
+        # No factory partitions backup yet: the install is blocked and refusing it leaves no recovery lock.
+        self.assertTrue(review['blocked'])
+        self.assertTrue(any('factory partitions backup' in c['text'] for c in review['checks'] if c['level'] == 'block'))
+        refused = self.job('install.run', {'path': path, 'wipe': False, 'typed': 'INSTALL'})
+        self.assertEqual((refused['state'], refused.get('nothing_written')), ('failed', True))
+        self.assertIsNone(self.api.get_state()['recovery'])
+
+
+
+class RestoreImageApiTests(InstallApiTests):
+    """Restore of a device image through the Api, with one simulated phone connected."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bus = EventBus()
+        self.api = Api(mock.build_services(bus, Path(tmp.name), step_seconds=0.01, scenario='ubuntu'), bus, Path(tmp.name))
+
+    test_download_check_review_and_the_backup_gate = None     # covered by InstallApiTests
+
+    def test_full_backup_and_restore_on_ubuntu_touch(self):
+        self.assertTrue(self.api.full_support()['supported'])
+        refused = self.job('records.full', {'passcode': '0000'})
+        self.assertEqual((refused['state'], refused.get('nothing_written')), ('failed', True))
+        self.assertIn('did not accept the passcode', refused['error'])
+        self.assertEqual(self.job('records.full', {})['state'], 'failed')          # no passcode
+        saved = self.job('records.full', {'passcode': '4321'})
+        self.assertEqual(saved['state'], 'done')
+        self.assertNotIn('4321', json.dumps(saved))
+        (point,) = self.api.restore_points()['points']
+        self.assertEqual((point['os'], point['full']['id']), ('ubuntu-touch', saved['result']['record_id']))
+        row = next(r for r in self.api.records_list() if r['kind'] == 'full')
+        self.assertEqual(set(row['values']), {'Files', 'Size'})
+        plan = self.api.full_restore_plan(row['id'])
+        self.assertEqual((plan['blocked'], plan['confirm_word']), (False, 'RESTORE'))
+        for params in ({'passcode': '4321', 'typed': 'nope'}, {'passcode': '0000', 'typed': 'RESTORE'}, {'typed': 'RESTORE'}):
+            stopped = self.job('records.full_restore', {'record': row['id'], **params})
+            self.assertEqual((stopped['state'], stopped.get('nothing_written')), ('failed', True))
+            self.assertIsNone(self.api.get_state()['recovery'])
+        done = self.job('records.full_restore', {'record': row['id'], 'passcode': '4321', 'typed': 'RESTORE'})
+        self.assertEqual((done['state'], done['result']['back']), ('done', True))
+        self.assertIsNone(self.api.get_state()['recovery'])
+        with self.assertRaises(ApiError):
+            self.api.full_restore_plan('nope')
+
+    def test_identity_restore_is_refused(self):
+        self.assertEqual(self.job('records.dump', {'package': None})['state'], 'done')
+        dump = next(r for r in self.api.records_list() if r['kind'] == 'dump')
+        review = self.api.identity_restore_review(dump['id'])
+        self.assertTrue(review['blocked'])
+        self.assertIn('Use Write Identity', review['checks'][0]['text'])
+        refused = self.job('restore.identity', {'backup': dump['id'], 'typed': 'IDENTITY'})
+        self.assertEqual((refused['state'], refused.get('nothing_written')), ('failed', True))
+
+    def test_identity_restore(self):
+        from brax_snwriter.app.services import install as install_module
+        patcher = patch.object(install_module, 'IDENTITY_RESTORE_WORKS', True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.assertEqual(self.job('records.dump', {'package': None})['state'], 'done')
+        dump = next(r for r in self.api.records_list() if r['kind'] == 'dump')
+        review = self.api.identity_restore_review(dump['id'])
+        self.assertFalse(review['blocked'], [c for c in review['checks'] if c['level'] == 'block'])
+        self.assertEqual(review['confirm_word'], 'IDENTITY')
+        self.assertEqual(len(review['writes']), 7)
+        with self.assertRaises(ApiError):
+            self.api.identity_restore_review('no-such-backup')
+        refused = self.job('restore.identity', {'backup': dump['id'], 'typed': 'RESTORE'})
+        self.assertEqual((refused['state'], refused.get('nothing_written')), ('failed', True))
+        done = self.job('restore.identity', {'backup': dump['id'], 'typed': 'IDENTITY'})
+        self.assertEqual(done['state'], 'done', done['error'])
+        self.assertEqual(done['result']['restored_from'], dump['id'])
+
+    def test_restore_without_a_package(self):
+        self.assertEqual(self.job('records.dump', {'package': None})['state'], 'done')
+        self.assertEqual(self.job('records.image', {'package': None})['state'], 'done')
+        point = next(p for p in self.api.restore_points()['points'] if p['image'])
+        key = f'backup:{point["image"]["id"]}'
+        review = self.api.install_review(key, None, None, point['image']['id'])
+        self.assertFalse(review['blocked'], [c for c in review['checks'] if c['level'] == 'block'])
+        self.assertTrue(review['restore']['without_package'])
+        self.assertEqual(review['confirm_word'], 'RESTORE')
+        done = self.job('install.run', {'path': key, 'wipe': True, 'typed': 'RESTORE', 'backup': point['image']['id']})
+        self.assertEqual(done['state'], 'done', done['error'])
+        self.assertEqual(done['result']['restored_from'], point['image']['id'])
+
+    def test_restore_a_device_image_through_install(self):
+        self.assertEqual(self.job('records.dump', {'package': None})['state'], 'done')
+        image = self.job('records.image', {'package': None})
+        self.assertEqual(image['state'], 'done', image['error'])
+        point = next(p for p in self.api.restore_points()['points'] if p['image'])
+        row = next(r for r in self.api.install_catalog() if r['family'] == point['os'])
+        path = self.job('install.download', {'name': row['name']})['result']['path']
+        self.assertEqual(self.job('install.prepare', {'path': path, 'official': True})['state'], 'done')
+        review = self.api.install_review(path, None, None, point['image']['id'])
+        self.assertFalse(review['blocked'], [c for c in review['checks'] if c['level'] == 'block'])
+        self.assertEqual((review['confirm_word'], review['method']), ('RESTORE', 'upgrade'))
+        self.assertTrue(review['data']['must_wipe'])
+        self.assertIn('super', review['restore']['from_backup'])
+        self.assertEqual(review['restore']['from_package'], ['preloader', 'preloader_backup', 'userdata'])
+        self.assertFalse(set(review['writes']) & set(review['never_written']))
+        with self.assertRaises(ApiError):
+            self.api.install_review(path, None, None, 'no-such-backup')
+        params = {'path': path, 'wipe': True, 'backup': point['image']['id']}
+        refused = self.job('install.run', {**params, 'typed': 'INSTALL'})
+        self.assertEqual((refused['state'], refused.get('nothing_written')), ('failed', True))
+        done = self.job('install.run', {**params, 'typed': 'RESTORE'})
+        self.assertEqual(done['state'], 'done', done['error'])
+        self.assertEqual(done['result']['restored_from'], point['image']['id'])
+
+
+class RescueApiTests(unittest.TestCase):
+    """Rescue through the Api with the simulated PC: read a phone that does not start, then install on it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bus = EventBus()
+        self.api = Api(mock.build_services(bus, Path(tmp.name), step_seconds=0.01, scenario='none'), bus, Path(tmp.name))
+
+    def job(self, kind, params):
+        self.api.start_job(kind, params)
+        for _ in range(1000):
+            job = self.api.get_state()['job']
+            if job['state'] != 'running':
+                return job
+            time.sleep(0.01)
+        self.fail(f'{kind} did not finish')
+
+    def test_state_read_and_install(self):
+        state = self.api.rescue_state()
+        self.assertEqual(state['devices'], [])
+        self.assertFalse(state['setup']['ready'])                 # the simulated PC starts with rows missing
+        self.assertLess(state['setup']['ok'], state['setup']['total'])
+        read = self.job('rescue.read', {})
+        self.assertEqual(read['state'], 'done', read['error'])
+        serial = read['result']['serial']
+        self.assertTrue(read['result']['known_phone'])
+        self.assertIsNone(self.api.get_state()['recovery'])        # reading is not a write
+        row = self.api.install_catalog()[0]
+        path = self.job('install.download', {'name': row['name']})['result']['path']
+        self.assertEqual(self.job('install.prepare', {'path': path, 'official': True})['state'], 'done')
+        review = self.api.install_review(path, None, serial)
+        self.assertEqual((review['rescue'], review['serial'], review['blocked']), (True, serial, False))
+        done = self.job('install.run', {'path': path, 'wipe': True, 'typed': 'INSTALL', 'rescue': serial})
+        self.assertEqual(done['state'], 'done', done['error'])
+        self.assertEqual(done['result']['method'], 'upgrade')
+
+
+class RestorePointsTests(unittest.TestCase):
+    """Backups grouped by the OS they were made on, and the files restore, through the Api."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bus = EventBus()
+        self.api = Api(mock.build_services(bus, Path(tmp.name), step_seconds=0.01, scenario='normal'), bus, Path(tmp.name))
+
+    def job(self, kind, params):
+        self.api.start_job(kind, params)
+        for _ in range(1000):
+            job = self.api.get_state()['job']
+            if job['state'] != 'running':
+                return job
+            time.sleep(0.01)
+        self.fail(f'{kind} did not finish')
+
+    def test_points_follow_the_backups_of_the_selected_phone(self):
+        self.assertEqual(self.api.restore_points()['points'], [])           # no backup of this phone yet
+        full = self.api.full_support()                                      # iodéOS: no full backup
+        self.assertEqual((full['supported'], 'encrypts' in full['reason']), (False, True))
+        self.assertEqual(self.job('records.full', {'passcode': '4321'})['state'], 'failed')
+        saved = self.job('records.data', {})
+        answer = self.api.restore_points()
+        (point,) = answer['points']
+        self.assertEqual((answer['current'], point['os'], point['current']), ('iodeos', 'iodeos', True))
+        self.assertEqual(point['data']['id'], saved['result']['record_id'])
+        self.assertEqual((point['image'], point['package']['version']), (None, '7.10'))
+        plan = self.api.data_restore_plan(point['data']['id'])
+        self.assertFalse(plan['blocked'])
+        done = self.job('records.data_restore', {'record': point['data']['id']})
+        self.assertEqual((done['state'], done['result']['copied']), ('done', plan['files']))
+        self.assertIsNone(self.api.get_state()['recovery'])
+        with self.assertRaises(ApiError):
+            self.api.data_restore_plan('nope')
+
+
+class DeviceLockTests(unittest.TestCase):
+    """The active phone cannot be changed while a task is running; it can again once the task has ended."""
+
+    def test_select_device_is_refused_during_a_job(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bus = EventBus()
+        api = Api(mock.build_services(bus, Path(tmp.name), step_seconds=0.2, scenario='normal'), bus, Path(tmp.name))
+        serial = api.get_state()['device']['serial']
+        api.start_job('install.download', {'name': api.install_catalog()[0]['name']})
+        with self.assertRaises(ApiError) as caught:
+            api.select_device(serial)
+        self.assertEqual(caught.exception.code, 'busy')
+        job = api.get_state()['job']
+        api.cancel_job(job['id'])
+        for _ in range(500):
+            if api.get_state()['job']['state'] != 'running':
+                break
+            time.sleep(0.01)
+        api.select_device(serial)      # unlocked when the task has ended, however it ended
+        self.assertEqual(api.get_state()['device']['serial'], serial)
+
+
+class InstallRecoveryTests(unittest.TestCase):
+    """The lock of an unfinished install clears itself when its phone is seen started normally."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        bus = EventBus()
+        self.api = Api(mock.build_services(bus, self.root, step_seconds=0.01, scenario='normal'), bus, self.root)
+        self.serial = self.api.get_state()['device']['serial']
+
+    def lock(self, kind='install.run', serial=None, folder='installs'):
+        record = self.root / folder / 'r1'
+        record.mkdir(parents=True, exist_ok=True)
+        (record / 'plan.json').write_text(json.dumps({'serial': serial or self.serial}))
+        (self.root / 'recovery-required.json').write_text(json.dumps(
+            {'job_id': 'j1', 'kind': kind, 'started': '2026-12-04T13:11:41+00:00', 'record_dir': str(record)}))
+
+    def test_cleared_when_the_phone_of_the_install_runs(self):
+        self.lock()
+        self.assertIsNone(self.api.get_state()['recovery'])
+        self.assertFalse((self.root / 'recovery-required.json').exists())
+
+    def test_kept_for_another_phone_another_job_or_a_foreign_record(self):
+        for kwargs in ({'serial': 'OTHERPHONE'}, {'kind': 'identity.write'}, {'folder': 'elsewhere'}):
+            with self.subTest(kwargs):
+                self.lock(**kwargs)
+                self.assertIsNotNone(self.api.get_state()['recovery'])
+
+
+class SupportBundleApiTests(unittest.TestCase):
+    """The support bundle through the Api, with the simulated phone."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.bus = EventBus()
+        self.api = Api(mock.build_services(self.bus, self.root, step_seconds=0.01, scenario='normal'), self.bus, self.root)
+
+    def collect(self, params=None):
+        self.api.start_job('support.collect', params)
+        for _ in range(500):
+            job = self.api.get_state()['job']
+            if job['state'] != 'running':
+                return job
+            time.sleep(0.01)
+        self.fail('the collect job did not finish')
+
+    def test_collect_review_save(self):
+        self.assertIsNone(self.api.support_pending())
+        self.assertIsNone(self.api.support_plan()['limited'])
+        job = self.collect()
+        self.assertEqual(job['state'], 'done')
+        self.assertEqual(self.api.support_pending(), job['result'])
+        saved = self.api.support_save(['info', 'session'], True)
+        self.assertTrue(Path(saved['path']).is_file())
+        self.assertIn('_simulated.zip', saved['name'])
+        self.assertEqual(saved['os'], 'iodeos')
+        self.assertIsNone(self.api.support_pending())
+        self.assertIn('Nothing was uploaded', self.api.activity()[-1]['msg'])
+
+    def test_open_support_goes_to_the_forum_of_the_os(self):
+        iode, ubuntu = ('https://community.braxtech.net/tags/c/brax3/iodeos/6/bug/11',
+                        'https://community.braxtech.net/c/brax3/ub-touch/7')
+        with patch('webbrowser.open') as opened:
+            self.api.open_support('iodeos')
+            self.api.open_support('ubuntu-touch')
+            self.api.open_support('https://example.invalid')  # never an address from the page
+            self.api.open_support()                           # the selected phone (iodéOS in this scenario)
+        self.assertEqual([c.args[0] for c in opened.call_args_list],
+                         [iode, ubuntu, 'https://community.braxtech.net/', iode])
+
+    def test_save_without_a_collection_is_refused(self):
+        with self.assertRaises(ApiError) as caught:
+            self.api.support_save(['info'], True)
+        self.assertEqual(caught.exception.code, 'bundle_refused')
+
+    def test_discard(self):
+        self.collect({'bugreport': False})
+        self.api.support_discard()
+        self.assertIsNone(self.api.support_pending())
+        self.assertEqual(list((self.root / 'support').glob('*.zip')), [])
 
 
 class MockScenarioTests(unittest.TestCase):
@@ -539,3 +898,39 @@ class MockScenarioTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class UpdateApiTests(unittest.TestCase):
+    """Toolkit updates through the Api with the simulated services (no downloads page is read)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bus = EventBus()
+        self.closed = []
+        self.api = Api(mock.build_services(self.bus, Path(tmp.name), step_seconds=0.01, scenario='none'), self.bus,
+                       Path(tmp.name), restart=lambda: self.closed.append(True))
+
+    def test_state_check_and_setting(self):
+        state = self.api.update_state()
+        self.assertEqual(state['status'], 'idle')
+        self.assertTrue(state['auto'])
+        self.assertFalse(state['can_install'])
+        self.assertTrue(self.api.get_state()['app']['auto_update'])
+        self.api.update_check()
+        for _ in range(500):
+            if self.api.update_state()['status'] == 'current':
+                break
+            time.sleep(0.01)
+        self.assertEqual(self.api.update_state()['status'], 'current')
+        self.assertIn('update', {e['type'] for e in self.bus.history(100)})
+        self.api.update_settings({'auto_update': False})
+        self.assertFalse(self.api.update_state()['auto'])
+        with self.assertRaises(ApiError):
+            self.api.update_settings({'auto_update': 'yes'})
+
+    def test_restart_is_refused_when_nothing_was_installed(self):
+        with self.assertRaises(ApiError) as caught:
+            self.api.update_restart()
+        self.assertEqual(caught.exception.code, 'update_refused')
+        self.assertEqual(self.closed, [])

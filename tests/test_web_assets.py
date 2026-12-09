@@ -78,7 +78,7 @@ class WebAssetsTests(unittest.TestCase):
         node = shutil.which('node')
         if not node:
             self.skipTest('node is not installed')
-        for name in ('screens/Backup.js', 'screens/Identity.js', 'screens/Settings.js', 'mock.js', 'store.js',
+        for name in ('screens/Backup.js', 'screens/Identity.js', 'screens/Settings.js', 'screens/Logs.js', 'screens/PCSetup.js', 'screens/Install.js', 'screens/RestorePoints.js', 'mock.js', 'store.js',
                      'components/RestartHint.js'):
             source = WEB / 'js' / name
             self.assertTrue(source.is_file(), name)
@@ -88,10 +88,73 @@ class WebAssetsTests(unittest.TestCase):
                 done = subprocess.run([node, '--check', str(copy)], capture_output=True, text=True, timeout=60)
             self.assertEqual(done.returncode, 0, f'{name}: {done.stderr}')
 
+    def test_logs_screen_uses_the_support_api(self):
+        logs = (WEB / 'js' / 'screens' / 'Logs.js').read_text(encoding='utf-8')
+        mock = (WEB / 'js' / 'mock.js').read_text(encoding='utf-8')
+        for needle in ("'support.collect'", "'support_plan'", "'support_pending'", "'support_save'", "'support_discard'",
+                       "'open_support'", 'Nothing was uploaded.', 'Mask IMEI and serial except the last 4 characters',
+                       'Cancel — safe, nothing is saved'):
+            self.assertIn(needle, logs, needle)
+        self.assertNotIn('Coming in a later', logs)
+        for needle in ("'support.collect'", 'support_plan', 'support_pending', 'support_save', 'support_discard',
+                       'open_support'):
+            self.assertIn(needle, mock, needle)
+
+    def test_pc_setup_screen_uses_the_pcsetup_api(self):
+        screen = (WEB / 'js' / 'screens' / 'PCSetup.js').read_text(encoding='utf-8')
+        mock = (WEB / 'js' / 'mock.js').read_text(encoding='utf-8')
+        for needle in ("'pcsetup.fix'", "'pcsetup_check'", 'Check everything', 'Fix all', 'asks for administrator rights'):
+            self.assertIn(needle, screen, needle)
+        for needle in ("'pcsetup.fix'", 'pcsetup_check'):
+            self.assertIn(needle, mock, needle)
+        self.assertIn("module: 'PCSetup.js'", (WEB / 'js' / 'routes.js').read_text(encoding='utf-8'))
+
+    def test_install_screen_uses_the_install_api(self):
+        screen = (WEB / 'js' / 'screens' / 'Install.js').read_text(encoding='utf-8')
+        mock = (WEB / 'js' / 'mock.js').read_text(encoding='utf-8')
+        for needle in ("'install.download'", "'install.prepare'", "'install.run'", "'install_catalog'", "'install_review'",
+                       "'pick_package'", 'review.confirm_word', 'Do not unplug the phone or close the app.',
+                       'Cancel — nothing is written yet', 'The install cannot start yet.', 'It cannot be cancelled now.', 'Keep my data', 'Erase my data'):
+            self.assertIn(needle, screen, needle)
+        for needle in ("'install.download'", "'install.prepare'", "'install.run'", 'install_catalog', 'install_review'):
+            self.assertIn(needle, mock, needle)
+        self.assertIn("module: 'Install.js'", (WEB / 'js' / 'routes.js').read_text(encoding='utf-8'))
+        # The step names the screen shows are the ones the service reports.
+        from brax_snwriter.app.services import install
+        for step in install.PREPARE_STEPS + install.INSTALL_STEPS:
+            self.assertIn(f"'{step}'", screen, step)
+
+    def test_phone_screens_and_app_icon_are_bundled(self):
+        css = (WEB / 'styles' / 'chrome.css').read_text(encoding='utf-8')
+        panel = (WEB / 'js' / 'components' / 'DevicePanel.js').read_text(encoding='utf-8')
+        for family in ('iodeos', 'ubuntu-touch'):
+            image = WEB / 'img' / f'phone-{family}.webp'
+            self.assertTrue(image.is_file() and image.stat().st_size < 20000, image)
+            self.assertIn(f'.phone.os-{family}:not(.offp)::before', css)
+            self.assertIn(f"'{family}'", panel)
+        assets = WEB.parents[1] / 'assets'
+        for name in ('app-icon.svg', 'app-icon.png', 'app-icon.ico'):
+            self.assertTrue((assets / name).is_file(), name)
+
+    def test_restore_points_use_the_rollback_api(self):
+        screen = (WEB / 'js' / 'screens' / 'RestorePoints.js').read_text(encoding='utf-8')
+        mock = (WEB / 'js' / 'mock.js').read_text(encoding='utf-8')
+        for needle in ("'restore_points'", "'data_restore_plan'", "'records.data_restore'", 'Go back to a backup',
+                       'Restore my files', 'Open Install OS'):
+            self.assertIn(needle, screen, needle)
+        for needle in ('restore_points', 'data_restore_plan', "'records.data_restore'"):
+            self.assertIn(needle, mock, needle)
+        self.assertIn('<${RestorePoints}', (WEB / 'js' / 'screens' / 'Backup.js').read_text(encoding='utf-8'))
+        from brax_snwriter.app.services import userdata
+        for step in userdata.RESTORE_STEPS:
+            self.assertIn(f"'{step}'", screen, step)
+
     def test_backup_screen_uses_the_dump_api(self):
         backup = (WEB / 'js' / 'screens' / 'Backup.js').read_text(encoding='utf-8')
         for needle in ("'records.dump'", "'pick_package'", "'dump_inspect_package'", "'dump_support'",
-                       'awaiting_restart', "'not_available'", 'Choose SP Flash package…',
+                       'awaiting_restart', "'not_available'", 'Use an SP Flash package instead…', 'Use the built-in files',
+                       "'records.image'", "'records.data'", "'data_support'", 'Device image backup', 'My data backup',
+                       'Writing this backup back to a phone is not in this build.',
                        'Factory partitions backup', 'Factory partitions',
                        'Reads the identity over USB debugging; the phone does not restart.',
                        'Nothing was saved as a verified backup. Partial files are in the dump folder.',
@@ -146,6 +209,75 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn('Read identity now', identity)
         self.assertIn('Writing identity is not available on iodéOS: it has no service mode. Keep this backup safe.',
                       identity)
+
+    def test_restore_screen_restores_the_identity_on_its_own(self):
+        points = (WEB / 'js' / 'screens' / 'RestorePoints.js').read_text(encoding='utf-8')
+        backup = (WEB / 'js' / 'screens' / 'Backup.js').read_text()
+        self.assertIn("main.scrollTo({ top: 0", backup)
+        # The full backup (Ubuntu Touch): the passcode travels only as a job parameter from a password field.
+        dialog = (WEB / 'js' / 'components' / 'ConfirmDialog.js').read_text()
+        self.assertIn('type="password"', dialog)
+        self.assertIn('onConfirm(secret ? hidden : undefined)', dialog)
+        for needle in ("'records.full'", "'full_support'", 'FullCard', "start('records.full', { passcode })", 'secret=${PASSCODE}'):
+            self.assertIn(needle, backup, needle)
+        mock_js = (WEB / 'js' / 'mock.js').read_text()
+        for needle in ("'records.full_restore'", "'full_restore_plan'", 'Restore everything…', 'FULL_STEPS', 'passcode, typed: chosen.confirm_word'):
+            self.assertIn(needle, points, needle)
+        for needle in ("'records.full': full", "'records.full_restore': fullRestore", 'full_support:', 'full_restore_plan:'):
+            self.assertIn(needle, mock_js, needle)
+        from brax_snwriter.app.services import fulldata
+        for step in (*fulldata.STEPS, *fulldata.RESTORE_STEPS):
+            self.assertIn(f"'{step}'", backup + points, step)
+        for needle in ("const IDENTITY = 'restore.identity'", 'Restore the identity…', "bridge.call('identity_restore_review'",
+                       'typed: review.confirm_word', 'IdentityJob', 'Open Write Identity', 'works=${false}'):
+            self.assertIn(needle, points, needle)
+        steps = re.search(r"const IDENTITY_STEPS = \[([^\]]*)\]", points).group(1)
+        from brax_snwriter.app.services.install import IDENTITY_STEPS
+        self.assertEqual([s.strip().strip("'") for s in steps.split(',')], list(IDENTITY_STEPS))
+        mock_js = (WEB / 'js' / 'mock.js').read_text(encoding='utf-8')
+        self.assertIn("'restore.identity': identityRestore", mock_js)
+        self.assertIn('identity_restore_review:', mock_js)
+
+    def test_restore_screen_hands_a_device_image_to_install(self):
+        points = (WEB / 'js' / 'screens' / 'RestorePoints.js').read_text(encoding='utf-8')
+        self.assertIn('Restore the device image…', points)
+        self.assertIn('install_restore: { record: point.image.id', points)
+        self.assertNotIn('writing an image back is not in this build', points)
+        install = (WEB / 'js' / 'screens' / 'Install.js').read_text(encoding='utf-8')
+        for needle in ('s.install_restore', "restore ? restore.record : null", 'backup: review.restore ? review.restore.id : null',
+                       'From your backup', 'Leave restore', 'Built into the app', '`backup:${restore.record}`'):
+            self.assertIn(needle, install, needle)
+        mock = (WEB / 'js' / 'mock.js').read_text(encoding='utf-8')
+        self.assertIn('function restoreReview', mock)
+        self.assertIn("confirm_word: 'RESTORE'", mock)
+
+    def test_iodeos_identity_page_says_how_to_restore_or_change_it(self):
+        identity = (WEB / 'js' / 'screens' / 'Identity.js').read_text(encoding='utf-8')
+        for needle in ('If the identity must be restored or changed', 'Install Ubuntu Touch on this phone',
+                       'restore your identity backup in Backup & Restore', 'Install iodéOS again',
+                       '<${RouteLink} to="install"'):
+            self.assertIn(needle, identity, needle)
+
+    def test_a_restart_into_service_mode_is_confirmed_first(self):
+        identity = (WEB / 'js' / 'screens' / 'Identity.js').read_text(encoding='utf-8')
+        self.assertIn('onPrepare=${() => setConfirmPrepare(true)}', identity)
+        self.assertIn('Restart this phone into service mode?', identity)
+        backup = (WEB / 'js' / 'screens' / 'Backup.js').read_text(encoding='utf-8')
+        self.assertIn("support.method === 'meta' ? setConfirmIdentity(true)", backup)
+        self.assertIn('Restart this phone to back up its identity?', backup)
+
+    def test_settings_screen_and_banner_show_toolkit_updates(self):
+        settings = (WEB / 'js' / 'screens' / 'Settings.js').read_text(encoding='utf-8')
+        for needle in ('Toolkit updates', 'update_check', 'update_restart', 'auto_update', 'Nothing is sent.',
+                       'cannot replace itself'):
+            self.assertIn(needle, settings, needle)
+        app = (WEB / 'js' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('UpdateBanner', app)
+        self.assertIn("update.status !== 'installed'", app)
+        mock = (WEB / 'js' / 'mock.js').read_text(encoding='utf-8')
+        for method in ('update_state', 'update_check', 'update_restart'):
+            self.assertIn(method, mock, method)
+        self.assertIn("bridge.on('update'", (WEB / 'js' / 'store.js').read_text(encoding='utf-8'))
 
     def test_settings_screen_sets_the_spflash_folder(self):
         settings = (WEB / 'js' / 'screens' / 'Settings.js').read_text(encoding='utf-8')

@@ -29,6 +29,8 @@ _NOT_IDENTIFIED_PORT = 'The OS is identified when an operation connects to the p
 _UNIDENTIFIED = ('The OS is not identified without USB debugging. '
                  'Ubuntu Touch is identified when the phone enters Service mode.')
 
+BATTERY_GAUGE = '/sys/class/power_supply/battery/capacity'
+
 
 @dataclass
 class DeviceSnapshot:
@@ -254,9 +256,16 @@ class DeviceMonitor:
         return snap
 
     def _battery(self, adb, serial):
+        """Battery percent: Android's battery service, or the kernel's gauge (Ubuntu Touch has no dumpsys)."""
         try:
             match = re.search(r'level:\s*(\d+)', self._adb(adb, '-s', serial, 'shell', 'dumpsys', 'battery'))
-            return int(match.group(1)) if match else None
+            if match:
+                return int(match.group(1))
+        except Exception:  # noqa: BLE001 - try the kernel gauge next
+            pass
+        try:
+            text = self._adb(adb, '-s', serial, 'shell', 'cat', BATTERY_GAUGE).strip()
+            return int(text) if re.fullmatch(r'\d{1,3}', text) and int(text) <= 100 else None
         except Exception:
             return None
 

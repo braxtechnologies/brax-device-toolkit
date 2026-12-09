@@ -91,12 +91,21 @@ def boot_meta(adb, serial_number, usb_location, *, timeout=60, report=None):
     return _negotiate_meta(serial_number, matching_ports, BASEOS, timeout, report, reboot)
 
 
-def boot_meta_from_preloader(serial_number, usb_location, *, timeout=120, report=None, profile=UBUNTU_TOUCH):
+class WaitCancelled(Exception):
+    """The wait for the phone's restart was cancelled before anything was sent to the phone."""
+
+
+def boot_meta_from_preloader(serial_number, usb_location, *, timeout=120, report=None, profile=UBUNTU_TOUCH,
+                             cancelled=None):
     """META entry for firmware without ADB: the operator restarts the phone.
 
     Start this, then restart the phone (or connect it while powered off). The
     preloader is caught on the given physical USB port. Like boot_meta, this
     only negotiates the boot mode and reads identity; it writes no record.
+
+    cancelled(): asked while waiting for the restart; True stops the wait with WaitCancelled. It is not
+    asked once the preloader has answered: from then on the entry is finished, so the phone is not left
+    half-way.
     """
     from serial.tools import list_ports
     validate_serial(serial_number)
@@ -113,14 +122,16 @@ def boot_meta_from_preloader(serial_number, usb_location, *, timeout=120, report
     if matching_ports():
         raise ValueError("selected physical port already has a META/preloader endpoint; inspect first")
     report({'state': 'waiting_for_restart', 'serial': serial_number})
-    return _negotiate_meta(serial_number, matching_ports, profile, timeout, report, None)
+    return _negotiate_meta(serial_number, matching_ports, profile, timeout, report, None, cancelled)
 
 
-def _negotiate_meta(serial_number, matching_ports, profile, timeout, report, reboot):
+def _negotiate_meta(serial_number, matching_ports, profile, timeout, report, reboot, cancelled=None):
     """Catch the preloader, request META, then verify the AP META endpoint."""
     deadline = time.monotonic() + timeout
     negotiated = False
     while time.monotonic() < deadline:
+        if cancelled is not None and not negotiated and cancelled():
+            raise WaitCancelled()
         ports = matching_ports()
         preloader = [p for p in ports if p.pid == 0x2000 and p.device]
         ap = [p for p in ports if p.pid == 0x200e and p.device

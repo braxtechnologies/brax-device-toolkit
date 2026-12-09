@@ -1,0 +1,29 @@
+Qt for Python (PySide6, Shiboken6) and Qt 6, including Qt WebEngine
+====================================================================
+
+The Linux package of Brax Device Toolkit includes PySide6 6.8 and the Qt 6.8
+libraries it ships (Qt Core, Gui, Widgets, Network, WebChannel, WebEngine and
+their dependencies), as published on PyPI by The Qt Company.
+
+Copyright (C) The Qt Company Ltd. and other contributors.
+
+They are used under the GNU Lesser General Public License version 3
+(LGPL-3.0-only); the licence text is in LGPL-3.0.txt, and the GNU General
+Public License version 3 it refers to is in GPL-3.0.txt.
+
+Brax Device Toolkit uses these libraries unmodified, as separate shared
+libraries and Python modules inside the package folder. You may replace them
+with your own builds of the same libraries: extract the package
+(`BraxDeviceToolkit-x86_64.AppImage --appimage-extract`) and replace the
+files under `_internal/PySide6` and `_internal/shiboken6`.
+
+Source code:
+  Qt for Python  https://code.qt.io/cgit/pyside/pyside-setup.git/  (tag v6.8.x)
+  Qt             https://download.qt.io/official_releases/qt/6.8/
+
+Qt WebEngine includes the Chromium project and further third-party components
+under their own licences (BSD, MIT, LGPL and others). They are listed at
+https://doc.qt.io/qt-6/qtwebengine-licensing.html and
+https://doc.qt.io/qt-6/licenses-used-in-qt.html
+
+The use of these libraries does not change the MIT licence of Brax's own code.

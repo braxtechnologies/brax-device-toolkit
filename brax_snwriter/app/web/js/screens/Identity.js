@@ -9,6 +9,7 @@ import { bridge } from '../bridge.js';
 import { useStore } from '../store.js';
 import { errorText, failure, when } from '../format.js';
 import { Note } from '../components/Note.js';
+import { RouteLink } from '../components/RouteLink.js';
 import { Pill } from '../components/Pill.js';
 import { Stepper } from '../components/Stepper.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
@@ -274,7 +275,7 @@ function DoneView({ result, onDone }) {
             <span class="k">${LABELS[f]}</span><span><span class="v">${result.values[f]}</span> · matched after restart</span>`)}
         </dl></div>
       <div class="card"><span class="cap">Record</span>
-        <span class="v" style="white-space: normal; align-self: flex-start">guided-sessions/${record}</span>
+        <span class="v" style="white-space: normal; overflow-wrap: anywhere; align-self: flex-start">guided-sessions/${record}</span>
         <span class="sm">Holds the values before and after, and the backup taken before the write.</span>
         <span class="sp"></span>
         <div class="row">
@@ -316,7 +317,7 @@ function IodeosIdentity() {
 
   return html`
     <div class="col tight">
-      <span class="eyebrow">— Identity</span>
+      <span class="eyebrow">— Write Identity</span>
       <h1 class="h1">Identity on iodéOS (read-only)</h1>
     </div>
     ${error ? html`<${Note} tone="risk">${error}<//>` : null}
@@ -356,6 +357,18 @@ function IodeosIdentity() {
       <div class="col">
         <${Note} tone="info" title="Read-only.">${IODEOS_NOTE}<//>
         <span class="xs t4">Reading uses USB debugging; the phone does not restart. Each read is saved as a new backup.</span>
+        <div class="card flat">
+          <span class="cap">If the identity must be restored or changed</span>
+          <span class="sm">Usually it does not: installing iodéOS or Ubuntu Touch keeps the IMEIs, serial and MAC
+            addresses. When they are lost or wrong, go through Ubuntu Touch, which has a service mode:</span>
+          <div class="row top"><span class="chip q">1</span><span class="grow">Install Ubuntu Touch on this phone. Your files are erased: back up My data first.</span></div>
+          <div class="row top"><span class="chip q">2</span><span class="grow">On Ubuntu Touch, restore your identity backup in Backup & Restore, or enter the values in Write Identity.</span></div>
+          <div class="row top"><span class="chip q">3</span><span class="grow">Install iodéOS again. The identity written in step 2 is kept.</span></div>
+          <div class="row wrap">
+            <${RouteLink} to="install" className="btn s">Open Install OS<//>
+            <${RouteLink} to="backup" className="btn ghost s">Open Backup & Restore<//>
+          </div>
+        </div>
       </div>
     </div>`;
 }
@@ -385,6 +398,7 @@ function MetaIdentity() {
   const [legal, setLegal] = useState(false);
   const [stage, setStage] = useState('values');
   const [confirming, setConfirming] = useState(false);
+  const [confirmPrepare, setConfirmPrepare] = useState(false); // ask before the phone is restarted
   const [error, setError] = useState(null);
   const [dismissed, setDismissed] = useState(null);
   const [reloads, setReloads] = useState(0);
@@ -447,7 +461,7 @@ function MetaIdentity() {
 
   return html`
     <div class="col tight">
-      <span class="eyebrow">— Identity</span>
+      <span class="eyebrow">— Write Identity</span>
       <h1 class="h1">${title}</h1>
     </div>
     <${Stepper} steps=${STEPS} current=${at} />
@@ -460,7 +474,7 @@ function MetaIdentity() {
         onCancel=${() => bridge.call('cancel_job', job.id).catch(() => {})} onDismiss=${() => setDismissed(job.id)} />` : null}
     ${verified ? html`<${DoneView} result=${job.result} onDone=${() => setDismissed(job.id)} />` : null}
     ${!verified && !prepared ? html`
-      <${PrepareView} status=${status} busy=${busy} recovery=${s.recovery} onPrepare=${() => start('identity.prepare', {})} />` : null}
+      <${PrepareView} status=${status} busy=${busy} recovery=${s.recovery} onPrepare=${() => setConfirmPrepare(true)} />` : null}
     ${!verified && prepared && !written && stage === 'values' ? html`
       <${ValuesView} prepared=${prepared} values=${values} review=${review} busy=${busy} onChange=${change}
         onReview=${() => setStage('review')} onReadAgain=${() => start('identity.prepare', {})} onLeave=${leave}
@@ -472,6 +486,19 @@ function MetaIdentity() {
       <${VerifyView} prepared=${prepared} written=${written} review=${review} legal=${legal} busy=${busy}
         recovery=${s.recovery} onToggleLegal=${() => setLegal(!legal)} onVerify=${() => start('identity.verify', params())}
         onLeave=${leave} />` : null}
+    ${confirmPrepare ? html`
+      <${ConfirmDialog} eyebrow="— Confirm restart" title="Restart this phone into service mode?" actionLabel="Restart phone"
+        rows=${[
+          { tone: 'warn', label: 'Restarts', text: status && status.restart_needed
+            ? 'The phone leaves its normal system. If it does not restart by itself, you are asked to restart it within 2 minutes.'
+            : 'The phone leaves its normal system right away. Anything open on it is closed.' },
+          { tone: '', label: 'Kept', text: 'Nothing is written during the switch or while reading.' },
+        ]}
+        onCancel=${() => setConfirmPrepare(false)}
+        onConfirm=${() => { setConfirmPrepare(false); start('identity.prepare', {}); }}>
+        <span class="sm">In service mode the screen stays dark and the phone cannot be used. It returns to normal
+          with "Leave service mode" here, or by holding Power for about 10 seconds. Leave the cable in.</span>
+      <//>` : null}
     ${confirming && review ? html`
       <${ConfirmDialog} eyebrow="— Confirm write" title="Write identity to this phone?" word=${CONFIRM_WORD}
         actionLabel="Write" danger=${true}

@@ -23,6 +23,11 @@ from xml.sax.saxutils import escape, quoteattr
 from .platform_support import IS_WINDOWS, NO_WINDOW
 
 FACTORY_PARTITIONS = ('proinfo', 'nvcfg', 'nvdata', 'nvram', 'protect1', 'protect2', 'persist')
+# Never part of a device image: the user's data, and regions that are not named partitions of the
+# phone's partition table (the partition tables themselves, the preloader in the boot areas, and the
+# reserved otp/flashinfo/mrdump areas). Every OS package carries the preloader and the partition table.
+USERDATA = 'userdata'
+IMAGE_EXCLUDED = (USERDATA, 'pgpt', 'sgpt', 'preloader', 'preloader_backup', 'otp', 'flashinfo', 'mrdump')
 SYSTEM_OS = ('LINUX', 'WINDOWS')
 TOOL_NAMES = (('SPFlashToolV6.exe', 'flash_tool.exe') if IS_WINDOWS
               else ('SPFlashToolV6.sh', 'flash_tool.sh', 'SPFlashToolV6'))
@@ -228,6 +233,11 @@ def _read_scatter(path):
     return sizes
 
 
+def image_partitions(sizes):
+    """The device image: every partition of a scatter (name: size) except user data and the reserved regions."""
+    return {name: size for name, size in sizes.items() if name not in IMAGE_EXCLUDED and size > 0}
+
+
 def _os_hint(name):
     lower = name.lower()
     if 'iode' in lower:
@@ -265,16 +275,51 @@ def inspect_package(path, cache_dir):
             'package_name': package_name, 'os_hint': _os_hint(package_name), 'verified': verified}
 
 
+# ---------------------------------------------------------------- built-in package
+
+# The download agent and scatter file of the BraX3 (MT6835), shipped with the app so that a factory
+# backup needs no OS package. iodéOS and Ubuntu Touch packages carry the same download agent and
+# the same layout of the factory partitions. Source and checksums: assets/spflash/brax3/README.md.
+# A change of these files is a new version of the app: update the files and the checksums together.
+BUILTIN_DIR = Path(__file__).resolve().parent / 'assets' / 'spflash' / 'brax3'
+BUILTIN_NAME = 'Built into the app (BraX3 · MT6835)'
+BUILTIN_FILES = {
+    'download_agent/DA_BR.bin': 'f8fc84afc9692e4ce3ea9ad5e2b0be2aaf9d83dc0627a5066ef1e03e897b55d3',
+    'download_agent/flash.xml': 'b9327cb0e35fb952d6e5cbf622d915fdb5cab5804537a51c1f9689df2a041b09',
+    'download_agent/flash.xsd': '1720850c300aa960611fe67ec10eb2dccf5df9fda18615e97c9abce7f9b2e058',
+    'MT6835_Android_scatter.xml': 'e5affc28f97c8cf601b2e5f6564de61af4bb41bdc4c658182e1ba5280413cf0c',
+}
+_BUILTIN_BROKEN = ('The partition files built into the app are {problem} ({name}). Install the app again, '
+                   'or choose an SP Flash package instead.')
+
+
+def builtin_package(folder=None):
+    """Describe the package files shipped with the app, after checking each against its checksum."""
+    folder = Path(folder) if folder else BUILTIN_DIR
+    for name, expected in BUILTIN_FILES.items():
+        try:
+            digest = hashlib.sha256((folder / name).read_bytes()).hexdigest()
+        except OSError:
+            raise ValueError(_BUILTIN_BROKEN.format(problem='missing', name=name)) from None
+        if digest != expected:
+            raise ValueError(_BUILTIN_BROKEN.format(problem='damaged', name=name))
+    info = inspect_package(folder, None)
+    return {**info, 'package_name': BUILTIN_NAME, 'os_hint': None, 'verified': True}
+
+
 # ---------------------------------------------------------------- config
 
-def build_config(flash_xml, out_dir, log_dir, partitions, *, system_os):
-    """The SP Flash console config: READ-PARTITION for each name, then a cold reset."""
+def build_config(flash_xml, out_dir, log_dir, partitions, *, system_os, allowed=FACTORY_PARTITIONS):
+    """The SP Flash console config: READ-PARTITION for each name, then a cold reset.
+
+    ``allowed`` is the allow-list of partition names; user data is never allowed.
+    """
     partitions = tuple(partitions)
     if not partitions:
         raise ValueError('No partitions to read.')
-    bad = [p for p in partitions if p not in FACTORY_PARTITIONS]
+    bad = [p for p in partitions if p not in allowed or p == USERDATA]
     if bad:
-        raise ValueError('Only factory partitions can be read: ' + ', '.join(map(str, bad)))
+        raise ValueError('These partitions cannot be read: ' + ', '.join(map(str, bad)))
     if len(set(partitions)) != len(partitions):
         raise ValueError('A partition is listed twice.')
     if system_os not in SYSTEM_OS:
@@ -316,7 +361,7 @@ def _exact_attrs(element, required, **values):
             _refuse(f'{element.tag} {key}={element.get(key)!r}')
 
 
-def _validate_config(config_path, out_dir, flash_xml, log_dir):
+def _validate_config(config_path, out_dir, flash_xml, log_dir, allowed=FACTORY_PARTITIONS):
     """Number of partition reads in a config, checked against an exact allow-list.
 
     The only shape accepted is the one ``build_config`` writes: ``general`` with
@@ -391,8 +436,8 @@ def _validate_config(config_path, out_dir, flash_xml, log_dir):
             _refuse(f'command {read.tag}')
         _exact_attrs(read, ('version', 'partition'))
         name = read.get('partition')
-        if name not in FACTORY_PARTITIONS:
-            _refuse(f'partition {name!r} is not a factory partition')
+        if name not in allowed or name == USERDATA or not re.fullmatch(r'[A-Za-z0-9_]+', name):
+            _refuse(f'partition {name!r} is not on the allow-list of this backup')
         if name in seen:
             _refuse(f'partition {name} is read twice')
         seen.add(name)
@@ -452,7 +497,7 @@ def _is_connected(line):
 
 def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_partition_done, should_cancel,
              on_started=None, on_connected=None, on_line=None, connect_timeout=180, total_timeout=600,
-             popen=subprocess.Popen):
+             popen=subprocess.Popen, allowed=FACTORY_PARTITIONS):
     """Run SP Flash Tool on a read-only config and follow its output.
 
     The config must be exactly what ``build_config`` writes for ``flash_xml``,
@@ -465,7 +510,7 @@ def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_
     ``on_progress(percent)`` follows each readback line, ``on_partition_done(index)``
     each finished partition (0-based), and ``on_line(text)`` every output line.
     """
-    expected = _validate_config(config_path, out_dir, flash_xml, log_dir)
+    expected = _validate_config(config_path, out_dir, flash_xml, log_dir, allowed)
     kwargs = dict(cwd=str(Path(tool).parent), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                   stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', bufsize=1)
     if IS_WINDOWS:
@@ -518,7 +563,7 @@ def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_
                     done += 1
             if should_cancel():
                 _kill_tree(proc)
-                raise DumpCancelled('The factory partitions backup was cancelled.')
+                raise DumpCancelled('The backup was cancelled.')
             elapsed = time.monotonic() - start
             if not connected and elapsed > connect_timeout:
                 _kill_tree(proc)
@@ -534,7 +579,7 @@ def run_dump(tool, config_path, *, out_dir, flash_xml, log_dir, on_progress, on_
             except subprocess.TimeoutExpired:
                 if should_cancel():
                     _kill_tree(proc)
-                    raise DumpCancelled('The factory partitions backup was cancelled.') from None
+                    raise DumpCancelled('The backup was cancelled.') from None
                 if time.monotonic() - start > total_timeout:
                     _kill_tree(proc)
                     raise DumpError(f'SP Flash Tool did not finish within {total_timeout:g} s.') from None

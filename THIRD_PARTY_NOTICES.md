@@ -12,14 +12,22 @@ notices supplied with these components. Their inclusion does not change the
 license on Brax's code.
 
 On Linux the app runs from a virtual environment created by `linux/setup.sh`, which
-installs PyQt6 and PyQt6-WebEngine (GPL v3, bundling Qt under LGPL v3) and QtPy (MIT)
-from PyPI; they are not redistributed by this project.
+installs PySide6 (LGPL v3, with Qt and Qt WebEngine under LGPL v3) and QtPy (MIT)
+from PyPI. The Linux package built by `linux/build-appimage.sh` (an AppImage) bundles
+them: PySide6 and Qt are used unmodified under the LGPL v3, with the notice and licence
+texts in `licenses/pyside6-qt-NOTICE.txt`, `licenses/LGPL-3.0.txt` and `licenses/GPL-3.0.txt`.
 
-SP Flash Tool, MediaTek download agents, Android platform-tools, USB drivers and
-OS images are external, separately licensed software. They are not in this source
-repository or its current release bundle. Obtain these components from their approved distributors and retain their
+SP Flash Tool, Android platform-tools, USB drivers and OS images are external,
+separately licensed software. They are not in this source repository or its current
+release bundle. Obtain these components from their approved distributors and retain their
 license notices. The MIT license for this project does not grant permission to
 redistribute them.
+
+The BraX3 download agent (`DA_BR.bin`), its `flash.xml`/`flash.xsd` and the MT6835
+scatter file are bundled in `brax_snwriter/assets/spflash/brax3`, unchanged, for the
+factory partitions backup. They belong to MediaTek and to the makers of the phone and
+are not covered by the MIT license of this project; see
+`brax_snwriter/assets/spflash/README.md` for their source and checksums.
 
 Brax branding identifies this project; MIT does not grant trademark rights.
 

@@ -10,7 +10,7 @@ class SettingsTests(unittest.TestCase):
     def test_defaults_when_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(settings.load(Path(tmp)),
-                             {"theme": "light", "adb": "", "first_run_done": False, "spflash": ""})
+                             {"theme": "light", "adb": "", "first_run_done": False, "spflash": "", "auto_update": True})
 
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:

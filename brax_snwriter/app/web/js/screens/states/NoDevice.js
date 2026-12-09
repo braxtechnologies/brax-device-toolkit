@@ -29,7 +29,8 @@ export function NoDevice({ route = null }) {
         </div>
         <div class="card flat">
           <span class="h3">Phone won't start at all?</span>
-          <span class="sm">Rescue finds a powered-off or bricked phone by its chip and leads you from the symptom to a fix. It is coming in a later 0.1.0-beta build.</span>
+          <span class="sm">Rescue leads you from the symptom to a fix: it reads a phone that does not start and reinstalls its OS.</span>
+          <div class="row"><${RouteLink} to="rescue" className="btn s">Open Rescue<//></div>
         </div>
       </div>
     </div>

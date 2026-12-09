@@ -21,13 +21,15 @@ if [ ! -x "$here/.venv/bin/python" ]; then
     "$python" -m venv "$here/.venv"
 fi
 "$here/.venv/bin/python" -m pip install --quiet --upgrade pip
+# Earlier versions used PyQt6; QtPy would still pick it, so it is removed.
+"$here/.venv/bin/python" -m pip uninstall --quiet -y PyQt6 PyQt6-WebEngine PyQt6-Qt6 PyQt6-WebEngine-Qt6 PyQt6-sip 2>/dev/null || true
 "$here/.venv/bin/python" -m pip install --quiet -r "$here/requirements.txt"
 chmod +x "$here/linux/brax-device-toolkit"
 echo "Python environment ready: $here/.venv"
 
 command -v adb >/dev/null 2>&1 || echo "Note: adb is not on PATH. Install it (sudo apt install adb) or choose it in the app."
 
-# The window uses Qt (PyQt6 + Qt WebEngine). The wheels bundle Qt itself, but these system
+# The window uses Qt (PySide6 with Qt WebEngine). The wheels bundle Qt itself, but these system
 # libraries must be present for the X11/Wayland platform plugin and the web engine.
 qt_libs="libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-shape0 libxcb-randr0 libxcb-xinerama0 libnss3"
 if command -v dpkg-query >/dev/null 2>&1; then
@@ -40,7 +42,7 @@ if command -v dpkg-query >/dev/null 2>&1; then
         echo "Install with: sudo apt install$qt_missing"
     fi
 fi
-"$here/.venv/bin/python" -c 'import PyQt6.QtWebEngineWidgets' 2>/dev/null || \
+"$here/.venv/bin/python" -c 'import PySide6.QtWebEngineWidgets' 2>/dev/null || \
     echo "Note: Qt WebEngine could not be loaded. Install the libraries listed above, then run this script again."
 
 rules=/etc/udev/rules.d/70-brax3.rules
@@ -70,7 +72,7 @@ Type=Application
 Name=Brax Device Toolkit
 Comment=BraX3 connection checks, identifier repair and record backups
 Exec=$here/linux/brax-device-toolkit
-Icon=$here/brax_snwriter/assets/brax-logo.png
+Icon=$here/brax_snwriter/assets/app-icon.png
 Terminal=false
 Categories=Utility;
 DESKTOP
