@@ -1,6 +1,7 @@
 // Backup & Restore (Backup.dc.html): identity backups, the factory partitions backup (an SP Flash
 // Tool read of the 7 factory partitions), the device image backup (the same read of every partition
-// except user data), the My data backup (a file copy over ADB) and reviewed identity restores.
+// except user data), the full backup (Ubuntu Touch) and reviewed identity restores. A My data backup is no
+// longer made from this screen; the ones already saved stay in History and restore from the Restore view.
 // The Restore view starts with the restore points (RestorePoints.js: back to the OS and files of a backup);
 // writing a device image back is not part of this build.
 import { useEffect, useState } from '../../vendor/hooks.mjs';
@@ -224,10 +225,13 @@ function FullEnd({ job }) {
   }
   if (job.state !== 'done') return null;
   const folder = `${FOLDERS['records.full']}/${result.record_id}`;
+  const skipped = result.skipped_encrypted_count || 0;
   return html`
-    <${Note} tone="ok" title="Everything is saved.">The phone packed its whole data partition and the archive was read back on
-      this PC from start to end. Nothing on the phone was changed.${result.changed_while_read
-        ? ' Some files changed while they were read, because the phone was running; they are in the archive as they were at that moment.' : ''}<//>
+    <${Note} tone=${skipped ? 'warn' : 'ok'} title=${skipped ? 'Saved, with encrypted items left out.' : 'Everything is saved.'}>
+      ${skipped ? 'The phone packed its data partition' : 'The phone packed its whole data partition'} and the archive was
+      read back on this PC from start to end. Nothing on the phone was changed.${result.changed_while_read
+        ? ' Some files changed while they were read, because the phone was running; they are in the archive as they were at that moment.' : ''}${skipped
+        ? ` ${skipped} encrypted item(s) in ${(result.skipped_folders || []).length || 'some'} folder(s) were left out: the phone has not loaded their key, so nothing can read them. They are listed in the backup's manifest.json.` : ''}<//>
     <dl class="kv sm" style="margin: 0">
       <span class="k">Files</span><span class="t1">${result.files} · ${size(result.bytes)}</span>
       <span class="k">Holds</span><span class="t1">${(result.folders || []).join(' · ')}</span>
@@ -308,36 +312,12 @@ function ImageCard({ support, latest, pkg, busy, onBackup }) {
     </div>`;
 }
 
-// Level 3: the user's files, copied over ADB. The phone does not restart.
-function DataCard({ support, latest, busy, onBackup }) {
-  const ready = support && support.supported && !busy;
-  return html`
-    <div class="card">
-      <div class="row"><span class="cap grow">Level 3 · My data</span>${statusPill(latest)}</div>
-      <h2 class="h2">My data backup</h2>
-      <p class="sm">Your files, copied one by one over USB, plus a list of installed apps. The phone does not restart and
-        nothing on it is changed.</p>
-      <dl class="kv sm" style="margin: 0">
-        <span class="k">Last</span><span class="t1">${latest ? `${when(latest.created)} · on ${madeOn(latest)}${latest.values && latest.values.Files
-          ? ` · ${latest.values.Files} files` : ''}` : 'Never for this phone'}</span>
-        <span class="k">Copies</span><span class="t1">${support && support.copies ? support.copies : '…'}</span>
-        <span class="k">Skips</span><span class="t1">App data, accounts, messages and settings</span>
-      </dl>
-      ${support && !support.supported ? html`<${Note} tone="info">${support.reason}<//>` : null}
-      <span class="sp"></span>
-      <span class="xs t4">Restore these files from the Restore tab. Keep the phone unlocked while it copies.</span>
-      <div class="row">
-        <button type="button" class=${`btn s ${ready ? '' : 'off'}`} disabled=${!ready} onClick=${onBackup}>Back up now</button>
-      </div>
-    </div>`;
-}
-
-// Level 4, Ubuntu Touch only: the whole data partition as one archive, read as root with the phone's passcode.
+// Level 3, Ubuntu Touch only: the whole data partition as one archive, read as root with the phone's passcode.
 function FullCard({ support, latest, busy, onBackup }) {
   const ready = support && support.supported && !busy;
   return html`
     <div class="card">
-      <div class="row"><span class="cap grow">Level 4 · Everything (Ubuntu Touch)</span>${statusPill(latest)}</div>
+      <div class="row"><span class="cap grow">Level 3 · Everything (Ubuntu Touch)</span>${statusPill(latest)}</div>
       <h2 class="h2">Full backup</h2>
       <p class="sm">Apps, app data, settings and your files in one archive: everything the phone keeps in its data
         partition, without the free space. The phone stays on and nothing on it is changed.</p>
@@ -614,7 +594,6 @@ export function Backup() {
   // The package files built into the app ({ info } or { error }), and a package chosen instead of them.
   const [builtin, setBuiltin] = useState(null);
   const [pkg, setPkg] = useState(null);
-  const [dataSupport, setDataSupport] = useState(null);
   const [fullSupport, setFullSupport] = useState(null);
   const [confirmFull, setConfirmFull] = useState(false);
   const [confirmDump, setConfirmDump] = useState(false);
@@ -631,7 +610,6 @@ export function Backup() {
     bridge.call('records_list').then(setRecords).catch((e) => setError(errorText(e)));
     bridge.call('records_support').then(setSupport).catch((e) => setError(errorText(e)));
     bridge.call('dump_support').then(setDumpSupport).catch((e) => setError(errorText(e)));
-    bridge.call('data_support').then(setDataSupport).catch((e) => setError(errorText(e)));
     bridge.call('full_support').then(setFullSupport).catch((e) => setError(errorText(e)));
   };
   useEffect(refresh, [serial, s.device && s.device.supported, job && job.state, s.spflash_tool]);
@@ -644,7 +622,6 @@ export function Backup() {
   const latest = records.find((r) => r.kind === 'identity' && r.serial === serial) || null;
   const latestDump = records.find((r) => r.kind === 'dump' && r.serial === serial) || null;
   const latestImage = records.find((r) => r.kind === 'image' && r.serial === serial) || null;
-  const latestData = records.find((r) => r.kind === 'data' && r.serial === serial) || null;
   const latestFull = records.find((r) => r.kind === 'full' && r.serial === serial) || null;
   const usable = restorable(records);
   const start = (kind, params) => {
@@ -687,10 +664,6 @@ export function Backup() {
       <div class="grid2">
         <${ImageCard} support=${dumpSupport} latest=${latestImage} pkg=${dumpPkg} busy=${busy}
           onBackup=${() => setConfirmImage(true)} />
-        <${DataCard} support=${dataSupport} latest=${latestData} busy=${busy}
-          onBackup=${() => start('records.data', {})} />
-      </div>
-      <div class="grid2">
         <${FullCard} support=${fullSupport} latest=${latestFull} busy=${busy} onBackup=${() => setConfirmFull(true)} />
       </div>
       <p class="sm t4">Backups are write-once: each run gets its own timestamped folder under <span class="v">snapshots/</span>,
@@ -725,7 +698,7 @@ export function Backup() {
       <${ConfirmDialog} eyebrow="— Confirm backup" title="Back up the device image?" actionLabel="Back up"
         rows=${[
           { tone: 'ok', label: 'Reads', text: `${Object.keys(dumpPkg.image_partitions || {}).length} partitions, ${size(totalSize(dumpPkg.image_partitions))} on this PC` },
-          { tone: '', label: 'Skips', text: 'Your data: use the My data backup for your files' },
+          { tone: '', label: 'Skips', text: 'Your data: on Ubuntu Touch the full backup holds it' },
           { tone: '', label: 'Kept', text: 'Everything on the phone: nothing is written or erased' },
         ]}
         onCancel=${() => setConfirmImage(false)}

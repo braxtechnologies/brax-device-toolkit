@@ -361,7 +361,7 @@ function IodeosIdentity() {
           <span class="cap">If the identity must be restored or changed</span>
           <span class="sm">Usually it does not: installing iodéOS or Ubuntu Touch keeps the IMEIs, serial and MAC
             addresses. When they are lost or wrong, go through Ubuntu Touch, which has a service mode:</span>
-          <div class="row top"><span class="chip q">1</span><span class="grow">Install Ubuntu Touch on this phone. Your files are erased: back up My data first.</span></div>
+          <div class="row top"><span class="chip q">1</span><span class="grow">Install Ubuntu Touch on this phone. Your files are erased: copy them off the phone first.</span></div>
           <div class="row top"><span class="chip q">2</span><span class="grow">On Ubuntu Touch, restore your identity backup in Backup & Restore, or enter the values in Write Identity.</span></div>
           <div class="row top"><span class="chip q">3</span><span class="grow">Install iodéOS again. The identity written in step 2 is kept.</span></div>
           <div class="row wrap">

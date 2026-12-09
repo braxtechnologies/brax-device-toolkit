@@ -153,7 +153,7 @@ class WebAssetsTests(unittest.TestCase):
         backup = (WEB / 'js' / 'screens' / 'Backup.js').read_text(encoding='utf-8')
         for needle in ("'records.dump'", "'pick_package'", "'dump_inspect_package'", "'dump_support'",
                        'awaiting_restart', "'not_available'", 'Use an SP Flash package instead…', 'Use the built-in files',
-                       "'records.image'", "'records.data'", "'data_support'", 'Device image backup', 'My data backup',
+                       "'records.image'", "'records.data'", 'Device image backup', 'Full backup',
                        'Writing this backup back to a phone is not in this build.',
                        'Factory partitions backup', 'Factory partitions',
                        'Reads the identity over USB debugging; the phone does not restart.',
@@ -161,6 +161,9 @@ class WebAssetsTests(unittest.TestCase):
                        'job.restart_requested', 'job.record_dir', 'identity_check', "'bt_mac_matched'",
                        "'single_phone'", 'Only this phone may be connected.'):
             self.assertIn(needle, backup, needle)
+        # A My data backup is no longer started from this screen; saved ones still show and restore.
+        for gone in ('DataCard', "'data_support'", "start('records.data'"):
+            self.assertNotIn(gone, backup, gone)
         # The Power hint after a cancel follows the restart the backend reports, not the step reached.
         self.assertNotIn("at >= 1 ? ' If the phone does not restart", backup)
         for step in ('Prepare SP Flash Tool', 'Restart to download mode', 'Read partitions', 'Verify & save',

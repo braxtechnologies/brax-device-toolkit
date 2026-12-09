@@ -359,7 +359,7 @@ export function createMockApi(emit) {
       copies: 'Everything in the data partition: apps, app data, settings and your files' });
     if (!state.device) return answer('Connect a BraX3 with Ubuntu Touch to make a full backup.');
     if (!state.device.supported) return answer(state.device.unsupported_reason || 'This phone is not supported.');
-    if (profile() !== 'ubuntu-touch') return answer('A full backup is available on Ubuntu Touch only: iodéOS encrypts its data so that only the phone itself can read it. Use My data for your files.');
+    if (profile() !== 'ubuntu-touch') return answer('A full backup is available on Ubuntu Touch only: iodéOS encrypts its data so that only the phone itself can read it.');
     return answer(null);
   }
   function fullPasscode(value) {

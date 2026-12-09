@@ -99,7 +99,7 @@ function Connected({ device, recovery, pending, busy }) {
         <span class="cap">Backups for this serial</span>
         <div class="row"><span class=${`dot ${latest ? (latest.verified ? 'ok' : 'risk') : 'warn'}`}></span><span class="grow t1">Identity</span>
           <span class="sm">${latest ? `${when(latest.created)} · ${latest.verified ? 'verified' : 'checksum mismatch'}` : 'None yet'}</span></div>
-        ${[['image', 'Device image'], ['data', 'My data']].map(([kind, label]) => {
+        ${[['image', 'Device image'], ['full', 'Full backup']].map(([kind, label]) => {
           const last = records.find((r) => r.kind === kind && r.serial === serial) || null;
           return html`
             <div class="row"><span class=${`dot ${last ? (last.verified ? 'ok' : 'risk') : 'warn'}`}></span><span class="grow t1">${label}</span>

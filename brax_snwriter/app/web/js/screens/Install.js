@@ -174,7 +174,7 @@ function Review({ review, device, chosenFor, wipe, setWipe, busy, onBack, backLa
         <label class="chk"><input type="radio" name="data" checked=${!wipe} disabled=${busy} onChange=${() => setWipe(false)} />
           <span>Keep my data<br /><span class="xs t4">The data partition is not written.</span></span></label>
         <label class="chk"><input type="radio" name="data" checked=${wipe} disabled=${busy} onChange=${() => setWipe(true)} />
-          <span>Erase my data<br /><span class="xs t4">A clean install. Back up your files first with the My data backup.</span></span></label>`}
+          <span>Erase my data<br /><span class="xs t4">A clean install. Copy your files off the phone first.</span></span></label>`}
     </div>
     ${blockers.length ? html`
       <${Note} tone="risk" title=${blockers.length === 1 ? 'The install cannot start yet.' : `The install cannot start yet: ${blockers.length} things to fix.`}>
